@@ -3,6 +3,14 @@
 Tanggal: 15 September 2026 · Scope: seluruh repo (`packages/*`, `web-sdk-bridge`,
 `apps/web_host`, `services/ocr-cloud-api`, `examples/*`, CI, docs).
 
+> **Update 18 November 2026 — Fase 0 (hygiene) + Fase 1 (keamanan/config).**
+> Selesai: self-dependency `web-sdk-bridge` dihapus; dependency `apps/web_host`
+> dilengkapi; demo memakai path relatif; artefak build/logs di-untrack; dead
+> code `_GalleryButton` dihapus; hardcoded `localhost:9090` diganti ort
+> self-host relatif (`tool/fetch_ort.mjs`); host kini memvalidasi origin
+> `postMessage` dan membalas hanya ke origin parent (`hostOrigin`); 5 analyzer
+> warning lama di `ocr_core` dibersihkan. Lihat catatan per-item di bawah.
+
 ---
 
 ## 1. Ringkasan
@@ -83,20 +91,25 @@ Rate limit in-memory (hilang saat restart, per-instance), satu API key statis
 (tidak ada rotasi / multi-tenant), belum ada test sama sekali. **Aksi sebelum
 skala:** Redis-based limiter, key per-klien + rotasi, minimal smoke test endpoint.
 
-### P5 — URL dev menempel di konfigurasi host
-`apps/web_host/web/index.html` menunjuk `http://localhost:9090` untuk ort +
-manifest (sudah diberi komentar produksi, tapi belum mekanisme config). **Aksi:**
-buat langkah substitusi saat build (mis. `--dart-define` / env → template) untuk
-deployment produksi.
+### P5 — URL dev menempel di konfigurasi host — ✅ **Selesai (18 Nov 2026)**
+`apps/web_host/web/index.html` kini memuat ort dari path **relatif** `ort/`
+(`wasmPaths: 'ort/'`, `<script src="ort/ort.min.js">`). Folder `web/ort/`
+diisi sekali lewat `node apps/web_host/tool/fetch_ort.mjs` (gitignored) dan
+ikut ter-bundle oleh `flutter build web`, sehingga sub-path/HTTPS-safe tanpa
+URL dev hardcoded.
 
 ### P6 — CI belum mencakup Flutter
 `.github/workflows/ci.yml` hanya typecheck + pack `web-sdk-bridge`. **Aksi:**
 tambahkan job `flutter analyze` + `flutter test` untuk `packages/ocr_core`.
 
-### P7 — Hal kecil yang rapi
-- `ocr_core`: 5 analyzer warning lama (`unnecessary_cast` dll).
-- `ocr_ui`: `_GalleryButton` tidak terpakai (dikomentari di UI) — hidupkan atau hapus.
-- Tarball demo + `models-cache/bench/` jangan sampai ter-commit (sudah dicek gitignore).
+### P7 — Hal kecil yang rapi — ✅ **Sebagian selesai (18 Nov 2026)**
+- ~~`ocr_core`: 5 analyzer warning lama~~ — selesai, `flutter analyze` bersih.
+- ~~`ocr_ui`: `_GalleryButton` tidak terpakai~~ — selesai, dihapus bersama
+  method `_pickFromGallery` dan dependency `image`/`image_picker` yang jadi
+  tak terpakai.
+- Tarball demo + `models-cache/bench/` sudah tidak ter-commit; artefak lain
+  (`.dart_tool/`, `dist/`, `*.tgz`, `.freebuff/*.log`) kini di-untrack dan
+  di-gitignore.
 
 ---
 
@@ -105,8 +118,9 @@ tambahkan job `flutter analyze` + `flutter test` untuk `packages/ocr_core`.
 - `flutter analyze` + `flutter test` — `ocr_core`: **31/31 lolos**, 5 warning lama.
 - `flutter analyze` — `ocr_ui`: 2 warning (kosmetik, daftar di atas).
 - `web-sdk-bridge` `tsc --noEmit` — bersih.
-- Smoke server: :8080 (release host), :5173 (demo), :9090 (models + ort, MIME benar),
-  :3000 (`/health` 200) — semua hidup.
+- Smoke server: :8080 (release host), :5173 (demo), :9090 (models + dict, MIME benar),
+  :3000 (`/health` 200) — semua hidup. Ort web kini self-host relatif di
+  `apps/web_host/web/ort/` (lihat P5).
 - Scan E2E lewat cloud terverifikasi: sukses, keyakinan 96.9% (sintetis) dan
   99.1% (dokumen SKCK nyata).
 

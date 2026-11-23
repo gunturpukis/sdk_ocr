@@ -141,9 +141,10 @@ Simpan URL di env variables (`NEXT_PUBLIC_OCR_IFRAME_URL`, dst).
 
 `services/ocr-cloud-api` memvalidasi `Authorization: Bearer <OCR_API_KEY>`
 di **setiap** request. Secara default bridge pakai mode **hybrid**
-(`forceCloud: false`): scan di-device dulu via onnxruntime-web (script tag
-ort sudah aktif di `apps/web_host/web/index.html`), dan baru fallback ke
-cloud kalau confidence di bawah threshold atau init on-device gagal — jadi
+(`forceCloud: false`): scan di-device dulu via onnxruntime-web (ort di-self-host
+relatif di `apps/web_host/web/ort/` — isi dengan `node tool/fetch_ort.mjs`),
+dan baru fallback ke cloud kalau confidence di bawah threshold atau init
+on-device gagal — jadi
 scan umum tidak butuh API key, cloud hanya terpanggil sebagai fallback.
 Kalau set `forceCloud: true`, semua scan lewat cloud dan butuh key. Dua opsi:
 
@@ -179,6 +180,18 @@ export async function POST(req: Request, { params }: { params: Promise<{ path: s
 Lalu di client: `proxyBaseUrl: "/api/ocr"` — request iframe jadi same-origin,
 CORS tidak relevan, dan key asli tidak pernah keluar dari server.
 
+## Keamanan postMessage
+
+- Bridge menyisipkan query param `hostOrigin=<origin halaman Anda>` ke URL
+  iframe. Web host memakai nilai itu untuk **menolak** pesan dari origin lain
+  dan **membalas hasil scan hanya ke origin tersebut** (`targetOrigin` persis,
+  bukan `'*'`).
+- Pesan keluar dari bridge (`OCR_INIT`) juga memakai `targetOrigin` persis
+  origin iframe, dan pesan masuk divalidasi `event.origin` + `event.source`.
+- Kalau web host dibuka langsung tanpa `hostOrigin` (mis. saat dev di tab
+  sendiri), host mengunci origin pesan pertama dan mencetak peringatan di
+  console. Untuk produksi selalu embed lewat bridge agar param terisi.
+
 ## Troubleshooting
 
 | Gejala | Penyebab & fix |
@@ -189,11 +202,13 @@ CORS tidak relevan, dan key asli tidak pernah keluar dari server.
 | `blocked by CORS policy` di request `/v1/ocr/read` | Origin **domain iframe** (bukan domain React Anda) belum di-whitelist di `services/ocr-cloud-api`. Set `CORS_ALLOWED_ORIGINS` di `.env` server (localhost otomatis diizinkan), atau pakai proxy same-origin. |
 | Kamera tidak muncul | Izin kamera ditolak / halaman tidak secure context (HTTPS atau localhost), atau atribut `allow="camera"` hilang (sudah otomatis oleh bridge). |
 | Progress model tidak jalan | `onProgress` hanya aktif saat model di-download pertama kali — kalau sudah ter-cache di Cache Storage browser, langsung 100%. |
+| Log `Pesan dari origin tidak dikenal diabaikan` | Iframe dibuka tanpa `?hostOrigin` yang benar atau di-embed oleh origin lain. Selalu buka lewat `OcrScannerBridge`; pastikan URL iframe memuat param `hostOrigin`. |
+| `ort.min.js` 404 / scan selalu cloud | Folder `apps/web_host/web/ort/` belum diisi. Jalankan `cd apps/web_host && node tool/fetch_ort.mjs` lalu rebuild (`flutter build web`). |
 
 ## Catatan performa & COOP/COEP
 
 Jalur on-device web memakai build WASM single-thread dari onnxruntime-web
-(script tag ter-pin di `apps/web_host/web/index.html`) — build ini tidak
+(versi ter-pin via `apps/web_host/tool/fetch_ort.mjs`) — build ini tidak
 butuh header COOP/COEP di halaman host app. Kalau nanti pindah ke varian
 WASM threads (lebih cepat), halaman **host app React/Next** butuh header
 COOP/COEP supaya `SharedArrayBuffer` tersedia — contoh `next.config.js`

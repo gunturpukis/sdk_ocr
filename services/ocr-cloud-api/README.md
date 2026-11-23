@@ -6,16 +6,13 @@ dari `small` yang dipakai on-device) — dipakai lewat `CloudDataSource` di
 lewat `client.scan(bytes, forceCloud: true)` untuk dokumen yang memang
 selalu butuh model besar (NIB, dsb).
 
-## ⚠️ Status — belum tervalidasi jalan sungguhan
+## Status
 
-Sama seperti beberapa komponen sebelumnya, saya **tidak bisa jalankan
-server ini sampai selesai di sandbox saya** — `onnxruntime-node` butuh
-download binary native dari `nuget.org` yang diblokir jaringan sandbox
-saya (`Failed to download Nuget index`). Ini murni keterbatasan sandbox
-saya, bukan bug di kode. Saya sudah validasi sintaks semua file (`node
---check`, semua lolos), tapi **belum pernah jalan end-to-end**. Jalankan
-di mesin Anda untuk validasi penuh — kemungkinan ada 1-2 putaran fix
-kecil seperti biasa.
+Sudah divalidasi end-to-end (lihat `docs/AUDIT.md`): `/health` merespons,
+endpoint `/v1/ocr/read` berhasil memproses scan sintetis (confidence 96.9%)
+dan dokumen SKCK nyata (99.1%) lewat fallback cloud. Keterbatasan yang masih
+ada: rate limit in-memory per-IP, satu API key statis, dan belum ada test
+otomatis — lihat bagian "Yang belum ada" di bawah.
 
 ## Setup
 

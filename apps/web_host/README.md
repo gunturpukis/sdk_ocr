@@ -1,17 +1,51 @@
 # ocr_web_host
 
-A new Flutter project.
+Flutter Web entrypoint yang di-embed sebagai `<iframe>` full-screen oleh
+`web-sdk-bridge` (`@gunturpukis/ocr-scanner-react`). Host ini menerima config
+lewat `postMessage` (`OCR_INIT`), menjalankan `OcrClient` (hybrid on-device +
+cloud fallback), lalu mengirim `OCR_RESULT` kembali ke parent.
 
-## Getting Started
+## Menjalankan lokal
 
-This project is a starting point for a Flutter application.
+```bash
+# 1) Sekali saja: self-host onnxruntime-web ke web/ort/ (gitignored).
+node tool/fetch_ort.mjs
 
-A few resources to get you started if this is your first Flutter project:
+# 2) Jalankan (models server :9090 harus hidup untuk download models.json/.ort).
+flutter run -d web-server --web-port 8080
+```
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Build produksi:
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+node tool/fetch_ort.mjs          # pastikan web/ort/ terisi
+flutter build web --release      # hasil: build/web/
+```
+
+Hosting `build/web/` di HTTPS, lalu pakai URL-nya sebagai `iframeUrl` di SDK.
+
+## Endpoint model
+
+- `modelManifestUrl` dikirim host parent lewat `OCR_INIT` (tidak hardcoded).
+- ort + wasm di-load **relatif** dari `ort/` — aman untuk sub-path dan HTTPS
+  (tidak ada `http://localhost` tertanam).
+
+## Keamanan postMessage
+
+Host membaca query param `?hostOrigin=<origin parent>` yang disisipkan bridge.
+Semua pesan masuk divalidasi terhadap origin itu, dan semua balasan (termasuk
+`OCR_RESULT`) dikirim dengan `targetOrigin` persis origin tersebut — bukan
+`'*'`. Tanpa param (dibuka langsung untuk dev), host mengunci origin pesan
+pertama dan mencetak peringatan.
+
+## Test hook (dev)
+
+- `OCR_SCAN` — scan gambar sintetis tanpa dialog kamera.
+- `OCR_BENCH` — jalankan benchmark latency/confidence.
+
+Kirim dari console parent:
+```js
+document.querySelector('iframe').contentWindow.postMessage(
+  JSON.stringify({ type: 'OCR_SCAN' }), 'http://localhost:8080',
+);
+```

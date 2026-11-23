@@ -33,7 +33,7 @@ class ModelManagerImpl implements ModelManager {
       onRetry: onRetry,
     );
  
-    final cache = await web.window.caches.open(_cacheName).toDart as web.Cache;
+    final cache = await web.window.caches.open(_cacheName).toDart;
     final localVersion = await _readLocalVersion(cache);
     final versionMatches = localVersion == manifest.version;
  
@@ -115,14 +115,14 @@ class ModelManagerImpl implements ModelManager {
     final headers = web.Headers();
     headers.set('ngrok-skip-browser-warning', 'true');
     final init = web.RequestInit(headers: headers);
-    return await web.window.fetch(url.toJS, init).toDart as web.Response;
+    return await web.window.fetch(url.toJS, init).toDart;
   }
  
   Future<Uint8List?> _readFromCache(web.Cache cache, ModelEntry entry) async {
     final match = await cache.match(entry.url.toJS as web.RequestInfo).toDart;
     if (match == null) return null;
  
-    final response = match as web.Response;
+    final response = match;
     final buffer = await response.arrayBuffer().toDart;
     final bytes = buffer.toDart.asUint8List();
  
@@ -141,7 +141,7 @@ class ModelManagerImpl implements ModelManager {
   Future<String?> _readLocalVersion(web.Cache cache) async {
     final match = await cache.match(_versionKey.toJS as web.RequestInfo).toDart;
     if (match == null) return null;
-    final response = match as web.Response;
+    final response = match;
     return (await response.text().toDart).toDart;
   }
  

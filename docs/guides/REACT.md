@@ -45,9 +45,13 @@ flutter build web --release
 Aturan penting:
 - Halaman React `https://` **tidak boleh** meng-iframe `http://` (mixed
   content) → host wajib HTTPS di production.
-- `web/index.html` host berisi `wasmPaths` ort + script tag — self-host file
-  ort (folder `dist/` onnxruntime-web) di CDN Anda untuk produksi; dev boleh
-  memakai models server lokal :9090.
+- `web/index.html` memuat ort dari path **relatif** `ort/` (sub-path-safe,
+  tanpa URL dev hardcoded). Isi foldernya sekali dengan:
+  ```bash
+  cd apps/web_host && node tool/fetch_ort.mjs   # salin onnxruntime-web ke web/ort/
+  ```
+  Folder `web/ort/` di-generate (gitignored) dan ikut ter-bundle oleh
+  `flutter build web`. Tidak butuh CDN pihak ketiga saat runtime.
 - Kalau host memakai `X-Frame-Options: DENY`, tambahkan pengecualian untuk
   domain React Anda.
 

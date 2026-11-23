@@ -4,11 +4,18 @@
 **/.flutter-plugins
 **/.flutter-plugins-dependencies
 **/.packages
-**/pubspec.lock
- 
+
 # Node.js
 **/node_modules/
 services/**/.env
+web-sdk-bridge/dist/
+*.tgz
+
+# Local dev logs & tools (scripts/run docs stay tracked)
+.freebuff/*.log
+
+# Self-hosted onnxruntime-web (dijalankan via tool/fetch_ort.mjs)
+apps/web_host/web/ort/
 
 # Model binaries — di-download on-demand oleh ensureLocalFile() saat
 # server start (lihat services/ocr-cloud-api/src/ocr-service.mjs),

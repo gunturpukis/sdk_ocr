@@ -25,10 +25,10 @@ if (!existsSync(tgz)) {
   process.exit(1);
 }
 
-pkg.dependencies[scope] = `file:${tgz}`;
+pkg.dependencies[scope] = `file:${path.relative(demoDir, tgz)}`;
 writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 
-console.log(`dependency set to: ${scope}@file:${tgz}`);
+console.log(`dependency set to: ${scope}@file:${path.relative(demoDir, tgz)}`);
 console.log('running npm install...');
 const inst = spawnSync('npm', ['install', '--no-fund', '--no-audit'], { cwd: demoDir, stdio: 'inherit' });
 process.exit(inst.status ?? 1);

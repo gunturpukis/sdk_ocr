@@ -11,7 +11,7 @@
     "sdk:registry": "node scripts/use-registry.mjs"
   },
   "dependencies": {
-    "@gunturpukis/ocr-scanner-react": "file:/Users/Guntur/Guntur/sdk_ocr/web-sdk-bridge/gunturpukis-ocr-scanner-react-0.1.0.tgz",
+    "@gunturpukis/ocr-scanner-react": "file:../../web-sdk-bridge",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

@@ -30,9 +30,13 @@ Stop: `launchctl remove <label>`. Port 5173 dipin via `--strictPort` di vite con
    grep '^OCR_API_KEY=' services/ocr-cloud-api/.env | sed 's/^OCR_API_KEY=/VITE_OCR_API_KEY=/' > examples/react-demo/.env.local
    ```
    Setelah mengubah `.env.local`, restart dev server (Vite baca env saat startup).
-3. **Flutter host** — butuh `onnxruntime-web@1.20.1` script tag di `apps/web_host/web/index.html`
-   (sudah ada) dan model cache di browser (otomatis didownload saat OCR_INIT pertama,
-   butuh models server :9090 hidup).
+3. **Flutter host** — ort di-load relatif dari `apps/web_host/web/ort/`
+   (di-generate, gitignored). Sekali saja, butuh network:
+   ```bash
+   cd apps/web_host && node tool/fetch_ort.mjs   # onnxruntime-web@1.20.1 → web/ort/
+   ```
+   Lalu model cache di browser otomatis didownload saat OCR_INIT pertama
+   (butuh models server :9090 hidup).
 4. **Models server** (launchd, label `freebuff-models`):
    ```bash
    launchctl submit -l freebuff-models -- /bin/sh -c \

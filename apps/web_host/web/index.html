@@ -42,21 +42,17 @@
     1. Versi di-pin. Kalau perlu upgrade, cek breaking changes API
        `ort.InferenceSession`/`ort.Tensor` dulu — interop di
        inference_session_web.dart ditulis untuk API versi ini.
-    2. `ort.min.js` akan memuat file .wasm pendamping dari CDN yang sama
-       (path default `ort.env.wasm.wasmPaths` mengikuti versi bundle).
-       Untuk production yang butuh kontrol penuh (tanpa CDN pihak ketiga):
-       self-host folder dist/ (ort-wasm-*.wasm, ort-wasm-simd*.jsep.js dll),
-       lalu set `ort.env.wasm.wasmPaths = '/scan/ort/'` SEBELUM script ini
-       atau via script bootstrap terpisah.
+    2. `ort.min.js` memuat file .wasm pendamping dari `wasmPaths` yang sama.
+       Keduanya di-serve RELATIF terhadap <base href> (sub-path-safe, tanpa
+       URL dev hardcoded / mixed content saat deploy HTTPS).
+       Isi folder `web/ort/` diisi oleh `node tool/fetch_ort.mjs`
+       (di-generate, tidak di-commit — lihat .gitignore).
     3. Halaman HOST yang meng-embed iframe ini TIDAK butuh COOP/COEP untuk
        build wasm single-thread ini; header itu baru perlu kalau memakai
        varian WASM threads (lihat README web-sdk-bridge).
   -->
-  <!-- wasmPaths mengarah ke models server (atau CDN Anda sendiri) supaya
-       ort.min.js TIDAK mem-fetch .wasm pendamping dari jsdelivr —
-       single source of truth + tidak tergantung network pihak ketiga. -->
-  <script>ort = { env: { wasm: { wasmPaths: 'http://localhost:9090/ort/' } } };</script>
-  <script src="http://localhost:9090/ort/ort.min.js"></script>
+  <script>ort = { env: { wasm: { wasmPaths: 'ort/' } } };</script>
+  <script src="ort/ort.min.js"></script>
 </head>
 <body>
   <!--

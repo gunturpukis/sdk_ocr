@@ -15,6 +15,8 @@ Satu kontrak respons untuk semua platform.
 
 ## Status (hasil audit 2026-09 — lihat `docs/AUDIT.md`)
 
+Progress eksekusi per fase: [`docs/PROGRESS.md`](docs/PROGRESS.md).
+
 - ✅ **Jalur web tervalidasi end-to-end**: 31/31 unit test `ocr_core`, scan live
   di browser (on-device conf 96–100%, fallback cloud terlog), batched recognition
   aktif, normalisasi input memperbaiki dokumen padat (62 → 99+).
@@ -73,10 +75,12 @@ const { status, progress, result, open } = useOcrScanner({
 # cloud API (fallback) — :3000
 cd services/ocr-cloud-api && npm install && npm start
 
-# models server dev — :9090 (serve models.json + model + ort)
+# models server dev — :9090 (serve models.json + model + dict)
 node .freebuff/models-server.js
 
 # Flutter web host — :8080
+# ort di-self-host relatif (sekali saja, butuh network):
+node apps/web_host/tool/fetch_ort.mjs
 cd apps/web_host && flutter run -d web-server --web-port 8080
 
 # demo React — :5173

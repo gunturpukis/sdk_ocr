@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Switch the demo's OCR SDK dependency to the REGISTRY version.
 // - If @gunturpukis/ocr-scanner-react exists on npm: sets dep to ^latest and installs.
-// - If it 404s (not published yet): reverts package.json to the local tarball
-//   and leaves the demo untouched so `npm run dev` keeps working.
+// - If it 404s (not published yet): leaves the demo on the local bridge
+//   directory so `npm run dev` keeps working.
 // Usage: npm run sdk:registry
 import { readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -38,8 +38,8 @@ writeDep(`^${latest}`);
 console.log('running npm install...');
 const inst = spawnSync('npm', ['install', '--no-fund', '--no-audit'], { cwd: demoDir, stdio: 'inherit' });
 if ((inst.status ?? 1) !== 0) {
-  console.error('npm install failed — reverting to local tarball.');
-  writeDep('file:../../web-sdk-bridge/gunturpukis-ocr-scanner-react-0.1.0.tgz');
+  console.error('npm install failed — reverting to local bridge directory.');
+  writeDep('file:../../web-sdk-bridge');
   spawnSync('npm', ['install', '--no-fund', '--no-audit'], { cwd: demoDir, stdio: 'inherit' });
   process.exit(1);
 }

@@ -15,6 +15,10 @@ dependencies:
   flutter:
     sdk: flutter
   web: ^1.1.0
+  camera: ^0.12.0+2
+  image: ^4.9.1
+  image_picker: ^1.2.3
+  http: ^1.2.0
   ocr_core:
     path: ../../packages/ocr_core
   ocr_ui:
@@ -23,4 +27,5 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  flutter_lints: ^4.0.0
   lints: ^4.0.0

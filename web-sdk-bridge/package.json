@@ -47,13 +47,11 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
+    "prepare": "npm run build",
     "prepack": "npm run build",
     "prepublishOnly": "npm run typecheck && npm run build",
     "changeset": "changeset",
     "changeset:version": "changeset version",
     "changeset:release": "changeset tag"
-  },
-  "dependencies": {
-    "@gunturpukis/ocr-scanner-react": "^0.1.0"
   }
 }

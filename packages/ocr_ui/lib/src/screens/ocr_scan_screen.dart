@@ -2,7 +2,6 @@ import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:ocr_core/ocr_core.dart';
 
 import '../theme/ocr_ui_theme.dart';
@@ -40,26 +39,6 @@ class _OcrScanScreenState extends State<OcrScanScreen> {
   void initState() {
     super.initState();
     _setupCamera();
-  }
-
-  Future<void> _pickFromGallery() async {
-    if (_isProcessing) return;
-    try {
-      final picker = ImagePicker();
-      final file = await picker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 100,
-      );
-      if (file == null) return;
-      final bytes = await file.readAsBytes();
-      await _runScan(bytes);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isProcessing = false;
-        _statusMessage = 'Gagal memilih gambar: $e';
-      });
-    }
   }
 
   Future<void> _setupCamera() async {
@@ -208,11 +187,6 @@ class _OcrScanScreenState extends State<OcrScanScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    // _GalleryButton(
-                    //   isProcessing: _isProcessing,
-                    //   onTap: _pickFromGallery,
-                    // ),
-                    // const SizedBox(width: 32),
                     Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -234,53 +208,6 @@ class _OcrScanScreenState extends State<OcrScanScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _GalleryButton extends StatelessWidget {
-  final bool isProcessing;
-  final VoidCallback onTap;
-  const _GalleryButton({
-    required this.isProcessing,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        GestureDetector(
-          onTap: isProcessing ? null : onTap,
-          child: Container(
-            width: 52,
-            height: 52,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: OcrUiTokens.overlayScrim,
-              border: Border.all(
-                color: isProcessing
-                    ? OcrUiTokens.statusTextMuted
-                    : OcrUiTokens.statusText,
-                width: 1.5,
-              ),
-            ),
-            child: Icon(
-              Icons.photo_library_outlined,
-              size: 24,
-              color: isProcessing
-                  ? OcrUiTokens.statusTextMuted
-                  : OcrUiTokens.statusText,
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Galeri',
-          style: OcrUiTokens.statusCaption,
-        ),
-      ],
     );
   }
 }

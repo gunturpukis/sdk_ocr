@@ -104,6 +104,19 @@ export class OcrScannerBridge {
   }
 
   /**
+   * Bangun URL iframe sambil menyertakan origin parent sebagai query param
+   * `hostOrigin`. Web host memakai nilai ini untuk:
+   * 1. menolak postMessage yang datang dari origin lain, dan
+   * 2. mengirim hasil scan (berisi teks dokumen/PII) hanya ke origin ini —
+   *    bukan ke `'*'` yang bisa dibaca embedder lain.
+   */
+  private buildIframeSrc(): string {
+    const url = new URL(this.config.iframeUrl);
+    url.searchParams.set("hostOrigin", window.location.origin);
+    return url.toString();
+  }
+
+  /**
    * Buka scanner full-screen dan tunggu satu hasil scan. Promise resolve
    * begitu host menerima `OCR_RESULT` pertama (baik sukses maupun gagal —
    * caller cek `result.success`), atau reject kalau:
@@ -124,8 +137,11 @@ export class OcrScannerBridge {
       this.rejectOpen = reject;
 
       const iframe = document.createElement("iframe");
-      iframe.src = this.config.iframeUrl;
-      iframe.allow = "camera"; // WAJIB, tanpa ini browser blok akses kamera di dalam iframe
+      iframe.src = this.buildIframeSrc();
+      // Kamera wajib diizinkan; fullscreen supaya scanner full-screen tidak
+      // terpotong di browser yang memaksa chrome UI.
+      iframe.allow = "camera; fullscreen";
+      iframe.allowFullscreen = true;
       iframe.title = "OCR Document Scanner";
       Object.assign(iframe.style, {
         position: "fixed",

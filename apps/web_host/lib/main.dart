@@ -1,4 +1,7 @@
 
+// Log console sengaja dipakai untuk debugging bridge di dalam iframe.
+// ignore_for_file: avoid_print
+
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:math' as math;
@@ -92,10 +95,34 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
 
   /// Test hook: request benchmark suite (OCR_BENCH) — value = config message.
   final ValueNotifier<Map<String, dynamic>?> _benchRequest = ValueNotifier(null);
- 
+
+  /// Origin parent yang diizinkan mengirim/menerima pesan. Diisi dari query
+  /// param `?hostOrigin=...` yang disisipkan OcrScannerBridge. Kalau dibuka
+  /// langsung tanpa param (dev), dikunci ke origin pesan pertama.
+  String? _hostOrigin;
+
+  /// True kalau [value] berbentuk origin valid (`scheme://host[:port]`, tanpa
+  /// path/query/fragment) — mencegah nilai aneh disuntikkan lewat URL.
+  static bool _isValidOrigin(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty &&
+        (uri.path.isEmpty || uri.path == '/') &&
+        uri.query.isEmpty &&
+        uri.fragment.isEmpty;
+  }
+
   @override
   void initState() {
     super.initState();
+    final requestedHostOrigin = Uri.base.queryParameters['hostOrigin'];
+    if (requestedHostOrigin != null && _isValidOrigin(requestedHostOrigin)) {
+      _hostOrigin = requestedHostOrigin;
+      print('🔒 hostOrigin dari query param: $requestedHostOrigin');
+    } else if (requestedHostOrigin != null) {
+      print('⚠️ hostOrigin tidak valid, diabaikan: $requestedHostOrigin');
+    }
     web.window.addEventListener('message', _handleMessage.toJS);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _postToHost({'type': 'OCR_HOST_READY'});
@@ -114,6 +141,29 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
  
   void _handleMessage(web.Event event) {
     final messageEvent = event as web.MessageEvent;
+
+    // Validasi origin SEBELUM memproses apa pun. Tanpa ini, halaman mana pun
+    // yang punya referensi ke window iframe bisa mengirim OCR_INIT (config
+    // injection) atau membaca balasan hasil scan (PII).
+    final messageOrigin = messageEvent.origin;
+    final allowedOrigin = _hostOrigin;
+    if (allowedOrigin != null) {
+      if (messageOrigin != allowedOrigin) {
+        print('⚠️ Pesan dari origin tidak dikenal diabaikan: $messageOrigin');
+        return;
+      }
+    } else if (_isValidOrigin(messageOrigin)) {
+      // Mode dev: dibuka langsung tanpa ?hostOrigin. Kunci ke origin pesan
+      // pertama supaya pesan berikutnya tetap tervalidasi.
+      _hostOrigin = messageOrigin;
+      print('🔒 hostOrigin dikunci dari pesan pertama: $messageOrigin');
+    } else {
+      // Origin opaque ("null") / tidak valid tidak bisa dipakai sebagai
+      // targetOrigin postMessage — abaikan daripada membuat balasan error.
+      print('⚠️ Origin pesan tidak valid, diabaikan: $messageOrigin');
+      return;
+    }
+
     final rawData = messageEvent.data;
     if (rawData is! JSString) {
       print('⚠️ Message bukan JSString, diabaikan');
@@ -265,7 +315,12 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
   }
  
   void _postToHost(Map<String, dynamic> message) {
-    web.window.parent?.postMessage(jsonEncode(message).toJS, '*'.toJS);
+    // Kirim hanya ke origin parent yang sudah tervalidasi. Fallback '*' HANYA
+    // dipakai untuk OCR_HOST_READY saat dibuka langsung tanpa ?hostOrigin
+    // (dev) — pesan itu tidak berisi data dokumen; setelah pesan masuk
+    // pertama, _hostOrigin terkunci dan semua balasan jadi terarah.
+    final targetOrigin = _hostOrigin ?? '*';
+    web.window.parent?.postMessage(jsonEncode(message).toJS, targetOrigin.toJS);
   }
  
   @override
