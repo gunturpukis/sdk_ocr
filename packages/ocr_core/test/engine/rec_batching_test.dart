@@ -154,6 +154,18 @@ void main() {
       expect(result.rawText, 'AB\nAB');
       expect(result.confidence, closeTo(85.0, 0.1));
 
+      // Satu bounding box per baris, koordinat dalam ukuran gambar asli.
+      expect(result.boundingBoxes, hasLength(2));
+      for (final box in result.boundingBoxes!) {
+        expect(box.x, greaterThanOrEqualTo(0));
+        expect(box.y, greaterThanOrEqualTo(0));
+        expect(box.width, greaterThan(0));
+        expect(box.height, greaterThan(0));
+        expect(box.x + box.width, lessThanOrEqualTo(480));
+        expect(box.y + box.height, lessThanOrEqualTo(400));
+        expect(box.field, isNull); // diisi repository, bukan engine
+      }
+
       await engine.dispose();
     });
 

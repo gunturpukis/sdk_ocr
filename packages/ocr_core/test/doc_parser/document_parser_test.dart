@@ -102,5 +102,18 @@ KEWARGANEGARAAN WGI''';
       expect(fields.nik, isNull);
       expect(fields.name, isNull);
     });
+
+    test('label Tempat/Tgl Lahir yang termisread OCR (Tg1) tetap terbaca', () {
+      const misread = '''PROVINSI DKI JAKARTA
+NIK 3174062501990001
+NAMA BUDI SANTOSO
+TEMPAT/TG1 LAHIR : JAKARTA, 25-01-1999
+JENIS KELAMIN LAKI-LAKI''';
+
+      final fields = KtpParser.parse(misread);
+      expect(fields.birthPlaceDate, 'JAKARTA, 25-01-1999');
+      expect(fields.name, 'BUDI SANTOSO');
+      expect(fields.gender, 'LAKI-LAKI');
+    });
   });
 }

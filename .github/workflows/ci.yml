@@ -3,14 +3,24 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: ["web-sdk-bridge/**", ".github/workflows/ci.yml"]
+    paths:
+      - "web-sdk-bridge/**"
+      - "services/ocr-cloud-api/**"
+      - "packages/**"
+      - "apps/**"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
-    paths: ["web-sdk-bridge/**", ".github/workflows/ci.yml"]
+    paths:
+      - "web-sdk-bridge/**"
+      - "services/ocr-cloud-api/**"
+      - "packages/**"
+      - "apps/**"
+      - ".github/workflows/ci.yml"
 
 jobs:
   typecheck:
-    name: Typecheck & pack smoke test
+    name: Typecheck, unit test & pack smoke (web SDK)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -30,5 +40,60 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Unit test (bridge origin/timeout)
+        run: npm test
+
       - name: Pack smoke test (prepack builds dist/)
         run: npm pack --dry-run
+
+  cloud-api:
+    name: Cloud API unit test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ocr-cloud-api
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit test (unified response & auth)
+        run: npm test
+
+  flutter:
+    name: Flutter analyze & test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Analyze ocr_core
+        working-directory: packages/ocr_core
+        run: |
+          flutter pub get
+          flutter analyze
+
+      - name: Test ocr_core
+        working-directory: packages/ocr_core
+        run: flutter test
+
+      - name: Analyze ocr_ui
+        working-directory: packages/ocr_ui
+        run: |
+          flutter pub get
+          flutter analyze
+
+      - name: Analyze web_host
+        working-directory: apps/web_host
+        run: |
+          flutter pub get
+          flutter analyze

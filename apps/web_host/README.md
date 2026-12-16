@@ -43,6 +43,12 @@ pertama dan mencetak peringatan.
 - `OCR_SCAN` — scan gambar sintetis tanpa dialog kamera.
 - `OCR_BENCH` — jalankan benchmark latency/confidence.
 
+Keduanya dijalankan langsung dari state app (bukan dari widget), jadi tetap
+jalan walau tab/iframe sedang hidden — kondisi saat browser menahan
+`requestAnimationFrame` sehingga Flutter tidak membuat frame sama sekali.
+Perintah yang datang saat scan lain berjalan akan diantre, dan setiap
+kegagalan dibalas `OCR_ERROR` (tidak pernah diam).
+
 Kirim dari console parent:
 ```js
 document.querySelector('iframe').contentWindow.postMessage(

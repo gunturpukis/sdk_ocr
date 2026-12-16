@@ -27,6 +27,16 @@ export interface OcrField {
   line?: number;
 }
 
+/** Kotak teks pada gambar sumber (`x`/`y` = sudut kiri-atas, px). */
+export interface OcrBoundingBox {
+  /** Nama field yang dipetakan ke box ini, mis. `nik`. */
+  field?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface OcrResultPayload {
   success: boolean;
   data: {
@@ -34,6 +44,7 @@ export interface OcrResultPayload {
     rawText: string;
     documentType: string;
     fields?: Record<string, OcrField>;
+    boundingBoxes?: OcrBoundingBox[];
   };
   meta: {
     source: "cloud" | "onDevice";

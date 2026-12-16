@@ -97,7 +97,11 @@ class KtpParser {
   static final Map<String, RegExp> _labels = {
     'nik': RegExp(r'\bNIK\s*[:.\-]?\s*'),
     'name': RegExp(r'\bNAMA\s*[:.\-]?\s*'),
-    'birthPlaceDate': RegExp(r'\bTEMPAT\W{0,3}TGL\W{0,3}LAHIR\s*[:.\-]?\s*'),
+    // Toleran terhadap misread OCR: "Tgl" sering terbaca "Tg1/TgI/TGI",
+    // dan pemisah bisa "/ , . spasi".
+    'birthPlaceDate': RegExp(
+      r'\bTEMPAT\W{0,3}(?:TGL|TG[1IL]|TTL)\W{0,4}LAHIR\s*[:.\-]?\s*',
+    ),
     'gender': RegExp(r'\bJENIS\s*KELAMIN\s*[:.\-]?\s*'),
     'bloodType': RegExp(r'\bGOL(?:ONGAN)?\.?\s*DARAH\s*[:.\-]?\s*'),
     'address': RegExp(r'\bALAMAT\s*[:.\-]?\s*'),

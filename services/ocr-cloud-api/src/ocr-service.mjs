@@ -3,6 +3,8 @@ import { loadImage, createCanvas } from "@napi-rs/canvas";
 import { mkdirSync, existsSync, statSync, createWriteStream } from "fs";
 import { join } from "path";
 
+export { toUnifiedResponse } from "./unified-response.mjs";
+
 const MODEL_CACHE_DIR = "./models-cache";
 
 let serviceInstance = null;
@@ -99,45 +101,7 @@ export async function bufferToCanvas(buffer) {
   return canvas;
 }
 
-/// Konversi hasil ppu-paddle-ocr ke unified response contract yang
-/// sama persis dipakai on-device (ocr_core) — supaya CloudDataSource
-/// di Flutter parse dengan OcrResult.fromJson() yang sama, consumer
-/// app tidak perlu tahu bedanya sama sekali.
-export function toUnifiedResponse(rawResult, processingTimeMs) {
-  const minConfidence = Number(process.env.MIN_CONFIDENCE ?? 50);
-  const confidence = (rawResult.confidence ?? 0) * 100; // ppu-paddle-ocr pakai skala 0-1
+/// Catatan: `toUnifiedResponse` dipindah ke `unified-response.mjs` (pure,
+/// tanpa dependency model) supaya bisa di-unit-test. Di re-export di atas
+/// agar import lama tetap jalan.
 
-  if (!rawResult.text || confidence < minConfidence) {
-    return {
-      success: false,
-      message: "Confidence terlalu rendah atau tidak ada teks terdeteksi",
-      meta: {
-        source: "cloud",
-        engine: "paddle_ocr_medium",
-        processingTimeMs,
-      },
-      data: null,
-      error: {
-        code: "LOW_CONFIDENCE_OR_NO_TEXT",
-        detail: `Confidence ${confidence.toFixed(1)}% di bawah threshold ${minConfidence}%`,
-      },
-    };
-  }
-
-  return {
-    success: true,
-    message: "OCR success",
-    meta: {
-      source: "cloud",
-      engine: "paddle_ocr_medium",
-      processingTimeMs,
-    },
-    data: {
-      documentType: "GENERIC", // document-type detection belum dibangun, sama seperti on-device
-      confidence,
-      rawText: rawResult.text,
-      fields: null,
-    },
-    error: null,
-  };
-}

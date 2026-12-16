@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { randomUUID } from "crypto";
 import express from "express";
 import multer from "multer";
 import cors from "cors";
@@ -45,16 +46,45 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB — cukup longgar untuk foto dokumen, cegah abuse
 });
 
+// Log satu baris per request (tanpa isi gambar / API key). `key` adalah
+// 8 char SHA-256 dari key yang cocok, dipasang authMiddleware.
+app.use((req, res, next) => {
+  req.id = randomUUID().slice(0, 8);
+  const start = Date.now();
+  res.on("finish", () => {
+    console.log(
+      `[ocr] req=${req.id} ${req.method} ${req.path} status=${res.statusCode} ` +
+        `${Date.now() - start}ms ip=${req.ip} key=${req.apiKeyId ?? "-"}`,
+    );
+  });
+  next();
+});
+
 // Rate limiting sederhana per-IP, in-memory. Untuk production skala
 // besar, ganti dengan solusi proper (redis-based, dsb) — ini cukup
 // untuk MVP/testing.
 const requestCounts = new Map();
 const RATE_LIMIT = 30; // request per menit per IP
 const RATE_WINDOW_MS = 60_000;
+// Tanpa eviction, Map ini tumbuh selamanya (satu entry per IP unik) dan
+// jadi memory leak di proses yang hidup lama. Bersihkan entry yang window-nya
+// sudah lewat setiap kali ukurannya melewati ambang.
+const RATE_MAP_SWEEP_THRESHOLD = 10_000;
+
+function sweepExpiredRateRecords(now) {
+  for (const [ip, record] of requestCounts) {
+    if (now - record.windowStart > RATE_WINDOW_MS) requestCounts.delete(ip);
+  }
+}
 
 function rateLimitMiddleware(req, res, next) {
   const ip = req.ip;
   const now = Date.now();
+
+  if (requestCounts.size > RATE_MAP_SWEEP_THRESHOLD) {
+    sweepExpiredRateRecords(now);
+  }
+
   const record = requestCounts.get(ip) ?? { count: 0, windowStart: now };
 
   if (now - record.windowStart > RATE_WINDOW_MS) {
@@ -66,6 +96,7 @@ function rateLimitMiddleware(req, res, next) {
   requestCounts.set(ip, record);
 
   if (record.count > RATE_LIMIT) {
+    res.setHeader("Retry-After", String(Math.ceil(RATE_WINDOW_MS / 1000)));
     return res.status(429).json({
       success: false,
       message: "Too many requests",

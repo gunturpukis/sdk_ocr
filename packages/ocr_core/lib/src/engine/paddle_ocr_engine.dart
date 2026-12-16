@@ -161,17 +161,32 @@ class PaddleOcrEngine implements OcrEngine {
       '(fallback per-strip: $fallbackStrips)',
     );
  
-    // Fase 3: rekonstruksi baris teks dari hasil strip, urut per box.
+        // Fase 3: rekonstruksi baris teks dari hasil strip, urut per box.
+    // Bounding box ikut dicatat per baris (index sama dengan index baris
+    // di rawText) supaya consumer bisa menggambar overlay highlight.
     final lines = <String>[];
     final confidences = <double>[];
+    final lineBoxes = <OcrBoundingBox>[];
     var stripCursor = 0;
-    for (final strips in stripsPerBox) {
+    for (var b = 0; b < stripsPerBox.length; b++) {
+      final strips = stripsPerBox[b];
+      final box = sortedBoxes[b];
+      final clampedX = box.x.clamp(0, image.width - 1);
+      final clampedY = box.y.clamp(0, image.height - 1);
+      final clampedW = box.width.clamp(1, image.width - clampedX);
+      final clampedH = box.height.clamp(1, image.height - clampedY);
       for (var s = 0; s < strips.length; s++) {
         final recognized = stripResults[stripCursor++];
         if (recognized == null || recognized.text.trim().isEmpty) continue;
- 
+
         lines.add(recognized.text);
         confidences.add(recognized.confidence);
+        lineBoxes.add(OcrBoundingBox(
+          x: clampedX.toDouble(),
+          y: clampedY.toDouble(),
+          width: clampedW.toDouble(),
+          height: clampedH.toDouble(),
+        ));
       }
     }
  
@@ -198,6 +213,7 @@ class PaddleOcrEngine implements OcrEngine {
       source: OcrSource.onDevice,
       confidence: avgConfidence * 100,
       rawText: lines.join('\n'),
+      boundingBoxes: lineBoxes,
       processingTimeMs: stopwatch.elapsedMilliseconds,
     );
   }
@@ -211,12 +227,24 @@ class PaddleOcrEngine implements OcrEngine {
 }
  
 class DictLoader {
+  /// Cache in-memory per URL/path — dictionary tidak berubah selama proses
+  /// hidup, dan fetch ulang tiap `initialize()` hanya menambah latensi.
+  static final Map<String, List<String>> _cache = {};
+
   static Future<List<String>> load(String pathOrUrl) async {
+    final cached = _cache[pathOrUrl];
+    if (cached != null) return cached;
+
     final content = pathOrUrl.startsWith('http')
         ? await _fetchViaHttp(pathOrUrl)
         : await _readLocalFile(pathOrUrl);
-    return content.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    final lines = content.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    _cache[pathOrUrl] = lines;
+    return lines;
   }
+
+  /// Buang cache (mis. setelah model/ganti dictionary saat development).
+  static void clearCache() => _cache.clear();
  
   static Future<String> _fetchViaHttp(String url) async {
     final response = await http.get(

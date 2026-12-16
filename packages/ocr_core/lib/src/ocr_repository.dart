@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 import 'cloud/cloud_datasource.dart';
+import 'doc_parser/document_analyzer.dart';
+import 'doc_parser/document_parser.dart';
 import 'engine/ocr_engine.dart';
 import 'models/ocr_result.dart';
 
@@ -84,13 +86,21 @@ class OcrRepository {
     if (forceCloudOnly ||
         !_onDeviceReady ||
         cloudFirstPolicy.shouldRouteCloudFirst(imageBytes)) {
-      return _cloud.recognize(imageBytes);
+      return _enrich(await _cloud.recognize(imageBytes));
     }
 
-    final onDeviceResult = await _onDevice.recognize(imageBytes);
+    OcrResult onDeviceResult;
+    try {
+      onDeviceResult = await _onDevice.recognize(imageBytes);
+    } catch (e) {
+      // Engine bisa melempar (bukan mengembalikan OcrResult gagal) untuk
+      // error runtime ort/WASM — jangan biarkan scan mati, cloud masih bisa.
+      logger?.call('on-device melempar exception ($e) → fallback ke cloud');
+      return _enrich(await _cloud.recognize(imageBytes));
+    }
 
     if (onDeviceResult.success && onDeviceResult.confidence >= confidenceThreshold) {
-      return onDeviceResult;
+      return _enrich(onDeviceResult);
     }
 
     logger?.call(
@@ -98,7 +108,66 @@ class OcrRepository {
       'success=${onDeviceResult.success}, confidence=${onDeviceResult.confidence.toStringAsFixed(1)}) '
       '→ fallback ke cloud',
     );
-    return _cloud.recognize(imageBytes);
+    return _enrich(await _cloud.recognize(imageBytes));
+  }
+
+  /// Perkaya hasil engine: deteksi tipe dokumen + parse field (KTP) +
+  /// tempelkan nama field ke bounding box. Server cloud tetap mengirim
+  /// `GENERIC` tanpa fields, jadi keputusan parsing ada di client. Aman
+  /// dipanggil untuk hasil gagal / teks kosong (dikembalikan apa adanya).
+  OcrResult _enrich(OcrResult result) {
+    if (!result.success || result.rawText.trim().isEmpty) return result;
+
+    final analysis = DocumentAnalyzer.analyze(result.rawText);
+    final type = analysis.isGeneric ? result.documentType : analysis.type;
+
+    Map<String, OcrField>? fields;
+    if (result.fields != null && result.fields!.isNotEmpty) {
+      // Hasil yang sudah punya fields (mis. server di masa depan) menang.
+      fields = result.fields;
+    } else if (type == OcrDocumentType.idCard) {
+      final parsed = KtpParser.parse(result.rawText).toOcrFields();
+      fields = parsed.isEmpty ? null : parsed;
+    }
+
+    if (!analysis.isGeneric) {
+      logger?.call(
+        'document analyzer: ${analysis.type.name} '
+        '(confidence=${analysis.confidence.toStringAsFixed(2)}, '
+        'keyword=${analysis.matchedKeywords.join(", ")})',
+      );
+    }
+
+    return result.copyWith(
+      documentType: type,
+      fields: fields,
+      boundingBoxes: _attachFieldNames(result.boundingBoxes, fields),
+    );
+  }
+
+  /// Isi `OcrBoundingBox.field` dari `OcrField.line` — menghubungkan tiap
+  /// field hasil parser ke box baris tempat nilainya diekstrak.
+  static List<OcrBoundingBox>? _attachFieldNames(
+    List<OcrBoundingBox>? boxes,
+    Map<String, OcrField>? fields,
+  ) {
+    if (boxes == null || boxes.isEmpty || fields == null || fields.isEmpty) {
+      return boxes;
+    }
+
+    final fieldByLine = <int, String>{};
+    fields.forEach((key, value) {
+      final line = value.line;
+      if (line != null) fieldByLine.putIfAbsent(line, () => key);
+    });
+    if (fieldByLine.isEmpty) return boxes;
+
+    return [
+      for (var i = 0; i < boxes.length; i++)
+        fieldByLine.containsKey(i)
+            ? boxes[i].copyWith(field: fieldByLine[i])
+            : boxes[i],
+    ];
   }
 
   Future<void> dispose() => _onDevice.dispose();

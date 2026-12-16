@@ -4,7 +4,7 @@ import {
   type OcrReadiness,
   type OcrResultPayload,
   type OcrScannerConfig,
-} from "./OcrScannerBridge";
+} from "./OcrScannerBridge.js";
 
 export type OcrScanStatus = "idle" | "scanning" | "done" | "error";
 

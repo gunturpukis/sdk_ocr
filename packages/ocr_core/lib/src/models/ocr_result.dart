@@ -24,6 +24,12 @@ class OcrField {
         'confidence': confidence,
         if (line != null) 'line': line,
       };
+
+  OcrField copyWith({String? value, double? confidence, int? line}) => OcrField(
+        value: value ?? this.value,
+        confidence: confidence ?? this.confidence,
+        line: line ?? this.line,
+      );
 }
 
 class OcrError {
@@ -41,6 +47,7 @@ class OcrError {
 }
 
 class OcrBoundingBox {
+  /// Nama field yang dipetakan ke box ini (mis. `nik`, `name`), kalau ada.
   final String? field;
   final double x;
   final double y;
@@ -54,6 +61,37 @@ class OcrBoundingBox {
     required this.width,
     required this.height,
   });
+
+  factory OcrBoundingBox.fromJson(Map<String, dynamic> json) => OcrBoundingBox(
+        field: json['field'] as String?,
+        x: (json['x'] as num).toDouble(),
+        y: (json['y'] as num).toDouble(),
+        width: (json['width'] as num).toDouble(),
+        height: (json['height'] as num).toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        if (field != null) 'field': field,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+      };
+
+  OcrBoundingBox copyWith({
+    String? field,
+    double? x,
+    double? y,
+    double? width,
+    double? height,
+  }) =>
+      OcrBoundingBox(
+        field: field ?? this.field,
+        x: x ?? this.x,
+        y: y ?? this.y,
+        width: width ?? this.width,
+        height: height ?? this.height,
+      );
 }
 
 /// Kontrak response unified — dipakai baik oleh hasil on-device (PaddleOCR)
@@ -92,6 +130,9 @@ class OcrResult {
       fields: (data?['fields'] as Map<String, dynamic>?)?.map(
         (k, v) => MapEntry(k, OcrField.fromJson(v as Map<String, dynamic>)),
       ),
+      boundingBoxes: (data?['boundingBoxes'] as List?)
+          ?.map((e) => OcrBoundingBox.fromJson(e as Map<String, dynamic>))
+          .toList(),
       error: json['error'] != null
           ? OcrError.fromJson(json['error'] as Map<String, dynamic>)
           : null,
@@ -105,7 +146,10 @@ class OcrResult {
           'confidence': confidence,
           'rawText': rawText,
           'documentType': _documentTypeToString(documentType),
-          if (fields != null) 'fields': fields!.map((k, v) => MapEntry(k, v.toJson())),
+          if (fields != null && fields!.isNotEmpty)
+            'fields': fields!.map((k, v) => MapEntry(k, v.toJson())),
+          if (boundingBoxes != null && boundingBoxes!.isNotEmpty)
+            'boundingBoxes': [for (final box in boundingBoxes!) box.toJson()],
         },
         'meta': {
           'source': source == OcrSource.cloud ? 'cloud' : 'onDevice',
@@ -113,6 +157,32 @@ class OcrResult {
         },
         if (error != null) 'error': error!.toJson(),
       };
+
+  /// Salin hasil dengan sebagian field diganti — dipakai layer repository
+  /// untuk memperkaya hasil engine (tipe dokumen, fields, bounding box)
+  /// tanpa membangun ulang objek dari nol.
+  OcrResult copyWith({
+    bool? success,
+    OcrSource? source,
+    double? confidence,
+    String? rawText,
+    OcrDocumentType? documentType,
+    Map<String, OcrField>? fields,
+    List<OcrBoundingBox>? boundingBoxes,
+    OcrError? error,
+    int? processingTimeMs,
+  }) =>
+      OcrResult(
+        success: success ?? this.success,
+        source: source ?? this.source,
+        confidence: confidence ?? this.confidence,
+        rawText: rawText ?? this.rawText,
+        documentType: documentType ?? this.documentType,
+        fields: fields ?? this.fields,
+        boundingBoxes: boundingBoxes ?? this.boundingBoxes,
+        error: error ?? this.error,
+        processingTimeMs: processingTimeMs ?? this.processingTimeMs,
+      );
 
   static String _documentTypeToString(OcrDocumentType type) {
     switch (type) {

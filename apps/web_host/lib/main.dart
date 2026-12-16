@@ -89,12 +89,25 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
   bool _initInProgress = false;
   String? _initError;
 
-  /// Test hook: counter request scan dari host (OCR_SCAN). _ScanHomeScreen
-  /// listen ini dan menjalankan scan gambar sintetis tanpa UI dialog.
-  final ValueNotifier<int> _scanRequests = ValueNotifier(0);
+  /// Status hook dev OCR_SCAN/OCR_BENCH.
+  ///
+  /// Perintah ini SENGAJA dijalankan langsung dari state ini, bukan lewat
+  /// widget. postMessage bisa datang saat tab/iframe sedang hidden, dan
+  /// Flutter web tidak menjalankan frame sama sekali dalam kondisi itu
+  /// (requestAnimationFrame di-throttle browser). Versi lama hook ini
+  /// digerakkan ValueNotifier yang hanya dibaca listener milik
+  /// `_ScanHomeScreen`; selama widget itu belum ter-mount, perintahnya hilang
+  /// tanpa jejak — itulah penyebab "kadang berhasil, kadang diabaikan".
+  /// Jalur di bawah tidak butuh frame: cukup event loop + postMessage.
+  bool _scanInFlight = false;
+  bool _scanQueued = false;
+  bool _benchInFlight = false;
 
-  /// Test hook: request benchmark suite (OCR_BENCH) — value = config message.
-  final ValueNotifier<Map<String, dynamic>?> _benchRequest = ValueNotifier(null);
+  /// Referensi JS listener yang STABIL. `_handleMessage.toJS` membuat fungsi
+  /// JS baru setiap dipanggil, jadi memanggilnya ulang di
+  /// `removeEventListener` TIDAK melepas listener lama — akibatnya state lama
+  /// tetap ikut memproses pesan. Simpan sekali di sini.
+  late final JSExportedDartFunction _messageListener = _handleMessage.toJS;
 
   /// Origin parent yang diizinkan mengirim/menerima pesan. Diisi dari query
   /// param `?hostOrigin=...` yang disisipkan OcrScannerBridge. Kalau dibuka
@@ -123,18 +136,19 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
     } else if (requestedHostOrigin != null) {
       print('⚠️ hostOrigin tidak valid, diabaikan: $requestedHostOrigin');
     }
-    web.window.addEventListener('message', _handleMessage.toJS);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _postToHost({'type': 'OCR_HOST_READY'});
-      print('🟢 OCR_HOST_READY dikirim');
-    });
+    web.window.addEventListener('message', _messageListener);
+    // Dikirim langsung dari initState, BUKAN dari postFrameCallback: kalau tab
+    // sedang hidden, browser menahan requestAnimationFrame dan frame pertama
+    // tidak pernah jalan — handshake jadi menggantung sebelum OCR_INIT. Listener
+    // di atas sudah terpasang sebelum pesan ini keluar, jadi balasan OCR_INIT
+    // dari host tidak mungkin terlewat.
+    _postToHost({'type': 'OCR_HOST_READY'});
+    print('🟢 OCR_HOST_READY dikirim');
   }
  
   @override
   void dispose() {
-    web.window.removeEventListener('message', _handleMessage.toJS);
-    _scanRequests.dispose();
-    _benchRequest.dispose();
+    web.window.removeEventListener('message', _messageListener);
     _client?.dispose();
     super.dispose();
   }
@@ -191,23 +205,27 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
         _client?.dispose();
         _client = null;
       case 'OCR_SCAN':
-        // TEST HOOK: trigger scan gambar sintetis tanpa dialog kamera/file,
-        // supaya pipeline tensor bisa di-automasi dari luar (harness).
-        _handleScanRequest();
+        // TEST HOOK: scan gambar sintetis tanpa dialog kamera/file, supaya
+        // pipeline bisa di-automasi dari luar (harness).
+        _runSyntheticScan();
       case 'OCR_BENCH':
-        // TEST HOOK: jalankan benchmark suite latency & confidence.
-        _handleBenchRequest(data);
+        // TEST HOOK: benchmark suite latency & confidence.
+        _runBenchSuite(data);
     }
   }
 
-  /// Trigger scan sintetis via _ScanHomeScreen. Kalau layar scan belum
-  /// terpasang (init belum selesai), balas error jelas daripada diam.
-  void _handleScanRequest() {
+  /// Scan gambar sintetis (teks hitam di atas putih, digambar pakai
+  /// package:image) lewat jalur produksi `client.scan()` penuh. Hasilnya
+  /// dikirim sebagai OCR_RESULT; kegagalan apa pun jadi OCR_ERROR supaya
+  /// harness tidak pernah menggantung tanpa kabar.
+  Future<void> _runSyntheticScan() async {
+    // Pegang client di variabel lokal: OCR_DISPOSE bisa mengosongkan _client
+    // saat scan masih berjalan.
     final client = _client;
     if (client == null) {
       _postToHost({
         'type': 'OCR_ERROR',
-        'message': 'OCR_SCAN ditolak: client belum selesai init (kirim OCR_INIT dulu, tunggu OCR_READY)',
+        'message': 'OCR_SCAN ditolak: belum ada client — kirim OCR_INIT dulu dan tunggu OCR_READY',
       });
       return;
     }
@@ -218,26 +236,193 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
     if (_initInProgress) {
       _postToHost({
         'type': 'OCR_ERROR',
-        'message': 'Scan ditolak: init on-device masih berjalan — tunggu OCR_READY lalu scan lagi.',
+        'message': 'OCR_SCAN ditolak: init on-device masih berjalan — tunggu OCR_READY lalu scan lagi',
       });
       return;
     }
-    _scanRequests.value++;
+    if (_scanInFlight) {
+      // Jangan buang perintah: jalankan sekali lagi setelah scan ini selesai.
+      _scanQueued = true;
+      print('⏳ OCR_SCAN diterima saat scan berjalan — dijadwalkan ulang');
+      return;
+    }
+    _scanInFlight = true;
+    try {
+      final image = img.Image(width: 640, height: 400);
+      img.fill(image, color: img.ColorRgb8(255, 255, 255));
+      img.drawString(
+        image,
+        'HELLO WORLD 123',
+        font: img.arial48,
+        x: 40,
+        y: 150,
+        color: img.ColorRgb8(0, 0, 0),
+      );
+      final bytes = Uint8List.fromList(img.encodeJpg(image));
+      _postToHost({
+        'type': 'OCR_LOG',
+        'message': 'scan mulai: ${bytes.length} bytes, forceCloud=$_forceCloud',
+      });
+      final result = await client.scan(bytes, forceCloud: _forceCloud);
+      _postToHost({'type': 'OCR_RESULT', 'payload': result.toJson()});
+    } catch (e) {
+      _postToHost({'type': 'OCR_ERROR', 'message': 'OCR_SCAN gagal: $e'});
+    } finally {
+      _scanInFlight = false;
+      if (_scanQueued) {
+        _scanQueued = false;
+        _runSyntheticScan();
+      }
+    }
   }
 
-  /// Test hook: mulai benchmark suite (OCR_BENCH). Config dibawa lewat
-  /// notifier supaya _ScanHomeScreen bisa membacanya saat listener aktif.
-  void _handleBenchRequest(Map<String, dynamic> data) {
-    if (_client == null) {
+  /// Benchmark suite: latency & confidence per gambar, beberapa repetisi.
+  /// Menggunakan jalur produksi client.scan() penuh (preprocess → det →
+  /// crop → rec → CTC). OcrResult.processingTimeMs mengukur pipeline engine
+  /// saja; wallMs tambah overhead decode+await di atasnya.
+  Future<void> _runBenchSuite(Map<String, dynamic> cfg) async {
+    final client = _client;
+    if (client == null) {
       _postToHost({
         'type': 'OCR_ERROR',
-        'message': 'OCR_BENCH ditolak: kirim OCR_INIT dulu dan tunggu OCR_READY',
+        'message': 'OCR_BENCH ditolak: belum ada client — kirim OCR_INIT dulu dan tunggu OCR_READY',
       });
       return;
     }
-    _benchRequest.value = Map<String, dynamic>.from(data);
+    if (_benchInFlight) {
+      _postToHost({'type': 'OCR_LOG', 'message': 'BENCH diabaikan: benchmark lain sedang berjalan'});
+      return;
+    }
+    _benchInFlight = true;
+    final totalSw = Stopwatch()..start();
+    try {
+      final reps = (cfg['reps'] as num?)?.toInt() ?? 3;
+      final realBase = (cfg['realImageBaseUrl'] as String?) ?? 'http://localhost:9090/bench';
+      final realImages = (cfg['realImages'] as List?)?.cast<String>() ?? const <String>[];
+
+      _postToHost({'type': 'OCR_LOG', 'message': 'BENCH: mulai (reps=$reps, real=${realImages.length})'});
+
+      final cases = _buildSyntheticBenchImages();
+      for (final name in realImages) {
+        try {
+          final resp = await http.get(Uri.parse('$realBase/$name'));
+          if (resp.statusCode != 200) {
+            _postToHost({'type': 'OCR_LOG', 'message': 'BENCH: fetch $name gagal HTTP ${resp.statusCode}'});
+            continue;
+          }
+          cases.add(('real_$name', resp.bodyBytes));
+        } catch (e) {
+          _postToHost({'type': 'OCR_LOG', 'message': 'BENCH: fetch $name error: $e'});
+        }
+      }
+
+      final records = <Map<String, dynamic>>[];
+      for (final caseEntry in cases) {
+        for (var rep = 1; rep <= reps; rep++) {
+          final sw = Stopwatch()..start();
+          OcrResult result;
+          try {
+            result = await client.scan(caseEntry.$2, forceCloud: _forceCloud);
+          } catch (e) {
+            result = OcrResult(
+              success: false,
+              source: OcrSource.onDevice,
+              confidence: 0,
+              rawText: '',
+              error: OcrError(code: 'SCAN_THROW', detail: e.toString()),
+            );
+          }
+          sw.stop();
+          records.add({
+            'case': caseEntry.$1,
+            'rep': rep,
+            'ok': result.success,
+            'source': result.source == OcrSource.cloud ? 'cloud' : 'onDevice',
+            'confidence': result.confidence,
+            'engineMs': result.processingTimeMs,
+            'wallMs': sw.elapsedMilliseconds,
+            'imageBytes': caseEntry.$2.length,
+            'charCount': result.rawText.length,
+            'errorCode': result.error?.code,
+            'text': result.rawText.length > 120 ? result.rawText.substring(0, 120) : result.rawText,
+          });
+          _postToHost({
+            'type': 'OCR_LOG',
+            'message': 'BENCH: ${caseEntry.$1} #$rep → ok=${result.success} '
+                'src=${result.source.name} conf=${result.confidence.toStringAsFixed(1)} '
+                'wall=${sw.elapsedMilliseconds}ms engine=${result.processingTimeMs ?? '-'}ms',
+          });
+        }
+      }
+
+      _postToHost({
+        'type': 'OCR_BENCH_DONE',
+        'reps': reps,
+        'totalMs': totalSw.elapsedMilliseconds,
+        'records': records,
+      });
+    } catch (e) {
+      _postToHost({'type': 'OCR_ERROR', 'message': 'OCR_BENCH gagal: $e'});
+    } finally {
+      _benchInFlight = false;
+    }
   }
- 
+
+  /// Suite gambar sintetis untuk benchmark: spektrum kesulitan dari
+  /// teks besar bersih sampai noise/rotasi/kontras rendah/kosong.
+  List<(String, Uint8List)> _buildSyntheticBenchImages() {
+    Uint8List encode(img.Image image) => Uint8List.fromList(img.encodeJpg(image, quality: 92));
+    final cases = <(String, Uint8List)>[];
+
+    // 1. Teks besar bersih — baseline paling mudah.
+    final c1 = img.Image(width: 640, height: 400);
+    img.fill(c1, color: img.ColorRgb8(255, 255, 255));
+    img.drawString(c1, 'HELLO WORLD 123', font: img.arial48, x: 40, y: 150, color: img.ColorRgb8(0, 0, 0));
+    cases.add(('synth_clean_large', encode(c1)));
+
+    // 2. Teks kecil 14px — simulasi dokumen dipindai dengan teks rapat.
+    final cSmall = img.Image(width: 480, height: 320);
+    img.fill(cSmall, color: img.ColorRgb8(255, 255, 255));
+    img.drawString(cSmall, 'Invoice No: 2024-0817', font: img.arial14, x: 24, y: 48, color: img.ColorRgb8(0, 0, 0));
+    img.drawString(cSmall, 'Total: USD 1,250.00', font: img.arial14, x: 24, y: 78, color: img.ColorRgb8(0, 0, 0));
+    img.drawString(cSmall, 'Thank you for your business', font: img.arial14, x: 24, y: 108, color: img.ColorRgb8(0, 0, 0));
+    cases.add(('synth_small_14px', encode(cSmall)));
+
+    // 3. Formulir multi-baris 24px.
+    final cForm = img.Image(width: 640, height: 480);
+    img.fill(cForm, color: img.ColorRgb8(255, 255, 255));
+    img.drawString(cForm, 'Name: Budi Santoso', font: img.arial24, x: 40, y: 60, color: img.ColorRgb8(0, 0, 0));
+    img.drawString(cForm, 'Address: Jl. Merdeka No. 45', font: img.arial24, x: 40, y: 110, color: img.ColorRgb8(0, 0, 0));
+    img.drawString(cForm, 'Phone: +62 812 3456 7890', font: img.arial24, x: 40, y: 160, color: img.ColorRgb8(0, 0, 0));
+    img.drawString(cForm, 'DOB: 17-08-1945', font: img.arial24, x: 40, y: 210, color: img.ColorRgb8(0, 0, 0));
+    cases.add(('synth_form_24px', encode(cForm)));
+
+    // 4. Kontras rendah (abu muda di abu) — simulasi scan pudar.
+    final c2 = img.Image(width: 640, height: 400);
+    img.fill(c2, color: img.ColorRgb8(215, 215, 215));
+    img.drawString(c2, 'LOW CONTRAST TEXT 456', font: img.arial24, x: 40, y: 160, color: img.ColorRgb8(165, 165, 165));
+    cases.add(('synth_low_contrast', encode(c2)));
+
+    // 5. Noise gaussian — simulasi foto kamera buruk.
+    final c3 = img.Image(width: 640, height: 400);
+    img.fill(c3, color: img.ColorRgb8(255, 255, 255));
+    img.drawString(c3, 'NOISY SCAN 789', font: img.arial48, x: 40, y: 150, color: img.ColorRgb8(0, 0, 0));
+    cases.add(('synth_noisy', encode(img.noise(c3, 28, type: img.NoiseType.gaussian))));
+
+    // 6. Rotasi kecil ~4 derajat — simulasi dokumen tidak lurus.
+    final cRot = img.Image(width: 760, height: 520);
+    img.fill(cRot, color: img.ColorRgb8(255, 255, 255));
+    img.drawString(cRot, 'ROTATED DOCUMENT 321', font: img.arial24, x: 80, y: 230, color: img.ColorRgb8(0, 0, 0));
+    cases.add(('synth_rotated_4deg', encode(img.copyRotate(cRot, angle: 4))));
+
+    // 7. Kosong — harus gagal dengan NO_TEXT_DETECTED.
+    final c4 = img.Image(width: 640, height: 400);
+    img.fill(c4, color: img.ColorRgb8(255, 255, 255));
+    cases.add(('synth_blank', encode(c4)));
+
+    return cases;
+  }
+
   Future<void> _handleOcrInit(Map<String, dynamic> data) async {
     if (_client != null) {
       print('⚠️ OcrClient sudah diinisialisasi, OCR_INIT diabaikan');
@@ -345,10 +530,7 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
               : _ScanHomeScreen(
                   client: client,
                   forceCloud: _forceCloud,
-                  scanRequests: _scanRequests,
-                  benchRequest: _benchRequest,
                   onResult: (result) => _postToHost({'type': 'OCR_RESULT', 'payload': result.toJson()}),
-                  onPost: _postToHost,
                 ),
     );
   }
@@ -365,10 +547,7 @@ class _ScanHomeScreen extends StatefulWidget {
   const _ScanHomeScreen({
     required this.client,
     required this.forceCloud,
-    required this.scanRequests,
-    required this.benchRequest,
     required this.onResult,
-    required this.onPost,
   });
 
   final OcrClient client;
@@ -377,289 +556,295 @@ class _ScanHomeScreen extends StatefulWidget {
   /// (lihat catatan di _OcrWebHostAppState).
   final bool forceCloud;
 
-  /// Test hook: increment = minta satu scan gambar sintetis (tanpa dialog).
-  final ValueNotifier<int> scanRequests;
-
-  /// Test hook: value berubah = jalankan benchmark suite (payload = config).
-  final ValueNotifier<Map<String, dynamic>?> benchRequest;
-
   final void Function(OcrResult result) onResult;
 
-  /// Saluran postMessage mentah (dipakai OCR_BENCH untuk log & hasil).
-  final void Function(Map<String, dynamic> message) onPost;
- 
   @override
   State<_ScanHomeScreen> createState() => _ScanHomeScreenState();
 }
- 
+
 class _ScanHomeScreenState extends State<_ScanHomeScreen> {
   bool _isScanning = false;
-  bool _isBenching = false;
   String? _statusMessage;
+  bool _lastScanSuccess = false;
 
-  @override
-  void initState() {
-    super.initState();
-    widget.scanRequests.addListener(_onExternalScanRequest);
-    widget.benchRequest.addListener(_onExternalBenchRequest);
-  }
-
-  @override
-  void didUpdateWidget(_ScanHomeScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.scanRequests != widget.scanRequests) {
-      oldWidget.scanRequests.removeListener(_onExternalScanRequest);
-      widget.scanRequests.addListener(_onExternalScanRequest);
-    }
-    if (oldWidget.benchRequest != widget.benchRequest) {
-      oldWidget.benchRequest.removeListener(_onExternalBenchRequest);
-      widget.benchRequest.addListener(_onExternalBenchRequest);
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.scanRequests.removeListener(_onExternalScanRequest);
-    widget.benchRequest.removeListener(_onExternalBenchRequest);
-    super.dispose();
-  }
-
-  void _onExternalBenchRequest() {
-    final cfg = widget.benchRequest.value;
-    if (cfg == null || _isScanning || _isBenching) return;
-    _runBenchSuite(cfg);
-  }
-
-  /// Benchmark suite: latency & confidence per gambar, beberapa repetisi.
-  /// Menggunakan jalur produksi client.scan() penuh (preprocess → det →
-  /// crop → rec → CTC). OcrResult.processingTimeMs mengukur pipeline
-  /// engine saja; wallMs tambah overhead decode+await di atasnya.
-  Future<void> _runBenchSuite(Map<String, dynamic> cfg) async {
-    _isBenching = true;
-    final totalSw = Stopwatch()..start();
-    try {
-      final reps = (cfg['reps'] as num?)?.toInt() ?? 3;
-      final realBase = (cfg['realImageBaseUrl'] as String?) ?? 'http://localhost:9090/bench';
-      final realImages = (cfg['realImages'] as List?)?.cast<String>() ?? const <String>[];
-
-      widget.onPost({'type': 'OCR_LOG', 'message': 'BENCH: mulai (reps=$reps, real=${realImages.length})'});
-
-      final cases = <(String, Uint8List)>[
-        ..._buildSyntheticBenchImages(),
-      ];
-      for (final name in realImages) {
-        try {
-          final resp = await http.get(Uri.parse('$realBase/$name'));
-          if (resp.statusCode != 200) {
-            widget.onPost({'type': 'OCR_LOG', 'message': 'BENCH: fetch $name gagal HTTP ${resp.statusCode}'});
-            continue;
-          }
-          cases.add(('real_$name', resp.bodyBytes));
-        } catch (e) {
-          widget.onPost({'type': 'OCR_LOG', 'message': 'BENCH: fetch $name error: $e'});
-        }
-      }
-
-      final records = <Map<String, dynamic>>[];
-      var globalFirst = true;
-      for (final caseEntry in cases) {
-        for (var rep = 1; rep <= reps; rep++) {
-          final sw = Stopwatch()..start();
-          OcrResult result;
-          try {
-            result = await widget.client.scan(caseEntry.$2);
-          } catch (e) {
-            result = OcrResult(
-              success: false,
-              source: OcrSource.onDevice,
-              confidence: 0,
-              rawText: '',
-              error: OcrError(code: 'SCAN_THROW', detail: e.toString()),
-            );
-          }
-          sw.stop();
-          records.add({
-            'case': caseEntry.$1,
-            'rep': rep,
-            'warmup': globalFirst,
-            'ok': result.success,
-            'source': result.source == OcrSource.cloud ? 'cloud' : 'onDevice',
-            'confidence': result.confidence,
-            'engineMs': result.processingTimeMs,
-            'wallMs': sw.elapsedMilliseconds,
-            'imageBytes': caseEntry.$2.length,
-            'charCount': result.rawText.length,
-            'errorCode': result.error?.code,
-            'text': result.rawText.length > 120 ? result.rawText.substring(0, 120) : result.rawText,
-          });
-          globalFirst = false;
-          widget.onPost({
-            'type': 'OCR_LOG',
-            'message': 'BENCH: ${caseEntry.$1} #$rep → ok=${result.success} '
-                'src=${result.source.name} conf=${result.confidence.toStringAsFixed(1)} '
-                'wall=${sw.elapsedMilliseconds}ms engine=${result.processingTimeMs}ms',
-          });
-        }
-      }
-
-      widget.onPost({
-        'type': 'OCR_BENCH_DONE',
-        'reps': reps,
-        'totalMs': totalSw.elapsedMilliseconds,
-        'records': records,
-      });
-    } finally {
-      _isBenching = false;
-    }
-  }
-
-  /// Suite gambar sintetis untuk benchmark: spektrum kesulitan dari
-  /// teks besar bersih sampai noise/rotasi/kontras rendah/kosong.
-  List<(String, Uint8List)> _buildSyntheticBenchImages() {
-    Uint8List encode(img.Image image) => Uint8List.fromList(img.encodeJpg(image, quality: 92));
-    final cases = <(String, Uint8List)>[];
-
-    // 1. Teks besar bersih — baseline paling mudah.
-    final c1 = img.Image(width: 640, height: 400);
-    img.fill(c1, color: img.ColorRgb8(255, 255, 255));
-    img.drawString(c1, 'HELLO WORLD 123', font: img.arial48, x: 40, y: 150, color: img.ColorRgb8(0, 0, 0));
-    cases.add(('synth_clean_large', encode(c1)));
-
-    // 2. Teks kecil 14px — simulasi dokumen dipindai dengan teks rapat.
-    final c2 = img.Image(width: 480, height: 320);
-    img.fill(c2, color: img.ColorRgb8(255, 255, 255));
-    img.drawString(c2, 'Invoice No: 2024-0817', font: img.arial14, x: 24, y: 48, color: img.ColorRgb8(0, 0, 0));
-    img.drawString(c2, 'Total: USD 1,250.00', font: img.arial14, x: 24, y: 78, color: img.ColorRgb8(0, 0, 0));
-    img.drawString(c2, 'Thank you for your business', font: img.arial14, x: 24, y: 108, color: img.ColorRgb8(0, 0, 0));
-    cases.add(('synth_small_14px', encode(c2)));
-
-    // 3. Formulir multi-baris 24px.
-    final c3 = img.Image(width: 640, height: 480);
-    img.fill(c3, color: img.ColorRgb8(255, 255, 255));
-    img.drawString(c3, 'Name: Budi Santoso', font: img.arial24, x: 40, y: 60, color: img.ColorRgb8(0, 0, 0));
-    img.drawString(c3, 'Address: Jl. Merdeka No. 45', font: img.arial24, x: 40, y: 110, color: img.ColorRgb8(0, 0, 0));
-    img.drawString(c3, 'Phone: +62 812 3456 7890', font: img.arial24, x: 40, y: 160, color: img.ColorRgb8(0, 0, 0));
-    img.drawString(c3, 'DOB: 17-08-1945', font: img.arial24, x: 40, y: 210, color: img.ColorRgb8(0, 0, 0));
-    cases.add(('synth_form_24px', encode(c3)));
-
-    // 4. Kontras rendah (abu muda di abu) — simulasi scan pudar.
-    final c4 = img.Image(width: 640, height: 400);
-    img.fill(c4, color: img.ColorRgb8(215, 215, 215));
-    img.drawString(c4, 'LOW CONTRAST TEXT 456', font: img.arial24, x: 40, y: 160, color: img.ColorRgb8(165, 165, 165));
-    cases.add(('synth_low_contrast', encode(c4)));
-
-    // 5. Noise gaussian — simulasi foto kamera buruk.
-    final c5 = img.Image(width: 640, height: 400);
-    img.fill(c5, color: img.ColorRgb8(255, 255, 255));
-    img.drawString(c5, 'NOISY SCAN 789', font: img.arial48, x: 40, y: 150, color: img.ColorRgb8(0, 0, 0));
-    cases.add(('synth_noisy', encode(img.noise(c5, 28, type: img.NoiseType.gaussian))));
-
-    // 6. Rotasi kecil ~4 derajat — simulasi dokumen tidak lurus.
-    final c6 = img.Image(width: 760, height: 520);
-    img.fill(c6, color: img.ColorRgb8(255, 255, 255));
-    img.drawString(c6, 'ROTATED DOCUMENT 321', font: img.arial24, x: 80, y: 230, color: img.ColorRgb8(0, 0, 0));
-    cases.add(('synth_rotated_4deg', encode(img.copyRotate(c6, angle: 4))));
-
-    // 7. Kosong — harus gagal dengan NO_TEXT_DETECTED.
-    final c7 = img.Image(width: 640, height: 400);
-    img.fill(c7, color: img.ColorRgb8(255, 255, 255));
-    cases.add(('synth_blank', encode(c7)));
-
-    return cases;
-  }
-
-  void _onExternalScanRequest() {
-    if (!_isScanning) _runSyntheticScan();
-  }
-
-  /// Scan gambar sintetis (teks hitam di atas putih) yang digambar pakai
-  /// package:image — tanpa dialog kamera/file, jadi bisa di-trigger dari
-  /// test harness via OCR_SCAN dan otomatis end-to-end.
-  Future<void> _runSyntheticScan() async {
-    final image = img.Image(width: 640, height: 400);
-    img.fill(image, color: img.ColorRgb8(255, 255, 255));
-    img.drawString(
-      image,
-      'HELLO WORLD 123',
-      font: img.arial48,
-      x: 40,
-      y: 150,
-      color: img.ColorRgb8(0, 0, 0),
-    );
-    final bytes = Uint8List.fromList(img.encodeJpg(image));
-    await _runScan(bytes);
-  }
- 
   Future<void> _scanFromNativeCamera() async {
     final picker = ImagePicker();
     final file = await picker.pickImage(source: ImageSource.camera);
     if (file == null) return;
- 
+
     final bytes = await file.readAsBytes();
     await _runScan(bytes);
   }
- 
+
   Future<void> _scanFromLivePreview() async {
     final bytes = await Navigator.of(context).push<Uint8List>(
       MaterialPageRoute(builder: (_) => const _LiveCameraCaptureScreen()),
     );
     if (bytes == null) return;
- 
+
     await _runScan(bytes);
   }
- 
+
   Future<void> _runScan(Uint8List bytes) async {
     setState(() {
       _isScanning = true;
-      _statusMessage = null;
+      _statusMessage = 'Memproses dokumen...';
+      _lastScanSuccess = false;
     });
- 
+
     try {
-      final result = await widget.client.scan(bytes, forceCloud: widget.forceCloud);
+      final result =
+          await widget.client.scan(bytes, forceCloud: widget.forceCloud);
       widget.onResult(result);
-      setState(() => _statusMessage = result.success
-          ? 'Berhasil (${result.confidence.toStringAsFixed(1)}% yakin)'
-          : 'Gagal: ${result.error?.detail}');
+      setState(() {
+        _lastScanSuccess = result.success;
+        _statusMessage = result.success
+            ? 'Berhasil (${result.confidence.toStringAsFixed(1)}% yakin)'
+            : 'Gagal: ${result.error?.detail ?? "tidak ada teks terbaca"}';
+      });
     } catch (e) {
-      setState(() => _statusMessage = 'Error: $e');
+      setState(() {
+        _lastScanSuccess = false;
+        _statusMessage = 'Error: $e';
+      });
     } finally {
       setState(() => _isScanning = false);
     }
   }
- 
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: const Color(0xFF0F1115),
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 72,
+                    height: 72,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E2A3D),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Icon(
+                      Icons.document_scanner_outlined,
+                      color: Color(0xFF6EA8FE),
+                      size: 36,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Scan Dokumen',
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Pilih cara ambil foto KTP/dokumen. Pastikan teks terbaca jelas dan pencahayaan cukup.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: const Color(0xFF9AA3B2),
+                      height: 1.4,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 28),
+                  _CaptureOptionCard(
+                    icon: Icons.photo_camera_rounded,
+                    title: 'Capture Kamera',
+                    subtitle:
+                        'Buka kamera perangkat. Cocok untuk hasil foto paling jelas.',
+                    accent: const Color(0xFF4F8CFF),
+                    enabled: !_isScanning,
+                    primary: true,
+                    onTap: _scanFromNativeCamera,
+                  ),
+                  const SizedBox(height: 12),
+                  _CaptureOptionCard(
+                    icon: Icons.videocam_rounded,
+                    title: 'Capture (Live Preview)',
+                    subtitle:
+                        'Preview langsung dengan bingkai panduan sebelum ambil foto.',
+                    accent: const Color(0xFF37C6A5),
+                    enabled: !_isScanning,
+                    primary: false,
+                    onTap: _scanFromLivePreview,
+                  ),
+                  const SizedBox(height: 20),
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    child: _isScanning
+                        ? Container(
+                            key: const ValueKey('scanning'),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF161A22),
+                              borderRadius: BorderRadius.circular(12),
+                              border:
+                                  Border.all(color: const Color(0xFF2A2F3A)),
+                            ),
+                            child: const Row(
+                              children: [
+                                SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.2,
+                                    color: Color(0xFF6EA8FE),
+                                  ),
+                                ),
+                                SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    'Memproses dokumen, mohon tunggu...',
+                                    style: TextStyle(color: Colors.white),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : (_statusMessage != null
+                            ? Container(
+                                key: ValueKey(_statusMessage),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: _lastScanSuccess
+                                      ? const Color(0xFF122219)
+                                      : const Color(0xFF221416),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: _lastScanSuccess
+                                        ? const Color(0xFF2E7D57)
+                                        : const Color(0xFF7A3A3A),
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      _lastScanSuccess
+                                          ? Icons.check_circle_outline
+                                          : Icons.error_outline,
+                                      color: _lastScanSuccess
+                                          ? const Color(0xFF5DD39E)
+                                          : const Color(0xFFFF8A8A),
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        _statusMessage!,
+                                        style: TextStyle(
+                                          color: _lastScanSuccess
+                                              ? const Color(0xFFD7F5E7)
+                                              : const Color(0xFFFFD7D7),
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : const SizedBox.shrink()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CaptureOptionCard extends StatelessWidget {
+  const _CaptureOptionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.accent,
+    required this.enabled,
+    required this.primary,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color accent;
+  final bool enabled;
+  final bool primary;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = primary ? const Color(0xFF182235) : const Color(0xFF161A22);
+    final border = primary ? accent.withValues(alpha: 0.55) : const Color(0xFF2A2F3A);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: enabled ? onTap : null,
+        borderRadius: BorderRadius.circular(16),
+        child: Ink(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: enabled ? bg : bg.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: border),
+          ),
+          child: Row(
             children: [
-              ElevatedButton.icon(
-                onPressed: _isScanning ? null : _scanFromNativeCamera,
-                icon: const Icon(Icons.camera_alt),
-                label: const Text('Capture Kamera'),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: _isScanning ? null : _scanFromLivePreview,
-                icon: const Icon(Icons.videocam),
-                label: const Text('Capture (Live Preview)'),
-              ),
-              if (_isScanning) ...[
-                const SizedBox(height: 24),
-                const CircularProgressIndicator(color: Colors.white),
-              ],
-              if (_statusMessage != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _statusMessage!,
-                  style: const TextStyle(color: Colors.white),
-                  textAlign: TextAlign.center,
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              ],
+                child: Icon(icon, color: accent, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: enabled ? Colors.white : Colors.white54,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: enabled
+                            ? const Color(0xFF9AA3B2)
+                            : const Color(0xFF6C7480),
+                        fontSize: 13,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: enabled ? Colors.white54 : Colors.white24,
+              ),
             ],
           ),
         ),
@@ -822,7 +1007,11 @@ class _LiveCameraCaptureScreenState extends State<_LiveCameraCaptureScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(title: const Text('Capture Foto (Live Preview)')),
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: const Text('Capture Foto (Live Preview)'),
+      ),
       body: FutureBuilder<void>(
         future: _initFuture,
         builder: (context, snapshot) {
@@ -830,26 +1019,49 @@ class _LiveCameraCaptureScreenState extends State<_LiveCameraCaptureScreen> {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(
-                  _errorMessage!,
-                  style: const TextStyle(color: Colors.white),
-                  textAlign: TextAlign.center,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.videocam_off_outlined,
+                        color: Color(0xFFFF8A8A), size: 48),
+                    const SizedBox(height: 16),
+                    Text(
+                      _errorMessage!,
+                      style: const TextStyle(color: Colors.white, height: 1.4),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      child: const Text('Kembali'),
+                    ),
+                  ],
                 ),
               ),
             );
           }
- 
+
           final controller = _controller;
           if (snapshot.connectionState != ConnectionState.done ||
               controller == null ||
               !controller.value.isInitialized) {
             return const Center(
-              child: CircularProgressIndicator(color: Colors.white),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(color: Colors.white),
+                  SizedBox(height: 14),
+                  Text('Menyiapkan kamera...',
+                      style: TextStyle(color: Colors.white70)),
+                ],
+              ),
             );
           }
- 
+
           return LayoutBuilder(
             builder: (context, constraints) {
+              final guideWidth = constraints.maxWidth * 0.86;
+              final guideHeight = guideWidth * 0.63; // rasio kartu/KTP
               return Stack(
                 fit: StackFit.expand,
                 children: [
@@ -863,36 +1075,108 @@ class _LiveCameraCaptureScreenState extends State<_LiveCameraCaptureScreen> {
                       child: CameraPreview(controller),
                     ),
                   ),
-                  Positioned(
-                    top: 16,
-                    left: 0,
-                    right: 0,
-                    child: Text(
-                      _achievedResolution != null
-                          ? 'Resolusi: ${_achievedResolution!.width.toInt()}x${_achievedResolution!.height.toInt()}'
-                              '${_isMirrored ? ' (preview di-mirror)' : ''}'
-                          : 'Ketuk layar untuk fokus ke teks',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                  // bingkai panduan dokumen
+                  Center(
+                    child: Container(
+                      width: guideWidth,
+                      height: guideHeight,
+                      decoration: BoxDecoration(
+                        color: Colors.transparent,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: const Color(0xFF6EA8FE),
+                          width: 2.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            blurRadius: 0,
+                            spreadRadius: 999,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                   Positioned(
-                    bottom: 24,
+                    top: 16,
+                    left: 16,
+                    right: 16,
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            _achievedResolution != null
+                                ? 'Posisikan dokumen di dalam bingkai • ${_achievedResolution!.width.toInt()}x${_achievedResolution!.height.toInt()}'
+                                : 'Posisikan dokumen di dalam bingkai',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 12),
+                          ),
+                        ),
+                        if (_isMirrored) ...[
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Preview di-mirror (hasil foto tetap benar)',
+                            style:
+                                TextStyle(color: Colors.white70, fontSize: 11),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  Positioned(
                     left: 0,
                     right: 0,
-                    child: Center(
-                      child: FloatingActionButton(
-                        onPressed: _isCapturing ? null : _capture,
-                        child: _isCapturing
-                            ? const SizedBox(
-                                height: 20,
-                                width: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(Icons.camera),
+                    bottom: 0,
+                    child: Container(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 28),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Color(0xCC000000)],
+                        ),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Ketuk area dokumen untuk fokus',
+                            style:
+                                TextStyle(color: Colors.white70, fontSize: 12),
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: 72,
+                            height: 72,
+                            child: FloatingActionButton(
+                              backgroundColor: Colors.white,
+                              foregroundColor: Colors.black87,
+                              onPressed: _isCapturing ? null : _capture,
+                              child: _isCapturing
+                                  ? const SizedBox(
+                                      height: 24,
+                                      width: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.5,
+                                        color: Colors.black54,
+                                      ),
+                                    )
+                                  : const Icon(Icons.camera_alt, size: 32),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _isCapturing ? 'Mengambil foto...' : 'Ambil Foto',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ],
                       ),
                     ),
                   ),

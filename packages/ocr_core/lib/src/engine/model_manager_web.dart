@@ -150,5 +150,19 @@ class ModelManagerImpl implements ModelManager {
     await cache.put(_versionKey.toJS as web.RequestInfo, response).toDart;
   }
  
-  bool _isRetryableNetworkError(Object error) => error is OcrModelException;
+  /// Retry juga error fetch level platform (bukan cuma OcrModelException):
+  /// `fetch()` yang gagal jaringan melempar TypeError/JSObject yang tidak
+  /// pernah sampai ke cabang status != 200. Checksum mismatch dikecualikan
+  /// karena mengulang fetch file yang sama tidak akan memperbaikinya.
+  bool _isRetryableNetworkError(Object error) {
+    if (error is OcrModelException) {
+      return !error.message.contains('Checksum');
+    }
+    final text = error.toString().toLowerCase();
+    return text.contains('typeerror') ||
+        text.contains('failed to fetch') ||
+        text.contains('networkerror') ||
+        text.contains('load failed') ||
+        text.contains('network request failed');
+  }
 }

@@ -3,6 +3,19 @@
 Tanggal: 15 September 2026 · Scope: seluruh repo (`packages/*`, `web-sdk-bridge`,
 `apps/web_host`, `services/ocr-cloud-api`, `examples/*`, CI, docs).
 
+> **Update 23 November 2026 — Fase 2 (hasil terstruktur) + Fase 3 (resilience
+> & cloud) + Fase 4 (testing/CI).** Selesai: `OcrResult.copyWith` +
+> serialisasi `boundingBoxes`; `DocumentAnalyzer` (deteksi tipe via kata kunci)
+> dan `KtpParser` di-wire ke `OcrRepository.recognize` untuk hasil on-device
+> **dan** cloud; `PaddleOcrEngine` mengisi `OcrBoundingBox` per baris;
+> fallback cloud saat engine melempar exception; retry fetch web untuk error
+> jaringan non-`OcrModelException`; cache dictionary; cloud API kini multi-key
+> (`OCR_API_KEYS`), rate-limit Map dibersihkan (tanpa memory leak), logging
+> per-request; unit test baru untuk analyzer/serialisasi/repository, bridge
+> (origin/timeout), dan cloud API; CI menambah job Flutter `analyze`+`test`
+> serta job cloud API. Keputusan tetap: parsing dokumen **client-side**
+> (server cloud mengembalikan `GENERIC`).
+>
 > **Update 18 November 2026 — Fase 0 (hygiene) + Fase 1 (keamanan/config).**
 > Selesai: self-dependency `web-sdk-bridge` dihapus; dependency `apps/web_host`
 > dilengkapi; demo memakai path relatif; artefak build/logs di-untrack; dead
@@ -20,10 +33,10 @@ Tanggal: 15 September 2026 · Scope: seluruh repo (`packages/*`, `web-sdk-bridge
 | Arsitektur & pemisahan layer | ✅ **Kuat** | Kontrak respons terpadu konsisten di Dart/JS/Node |
 | Jalur Web (on-device + cloud) | ✅ **Teruji live** | 31 unit test + verifikasi E2E di browser |
 | Jalur Mobile (Flutter) | ⚠️ **Belum terverifikasi** | Tidak pernah dijalankan di perangkat iOS/Android asli |
-| Web SDK (npm) | ✅ **Siap rilis** | Scoped package, MIT, CI, changesets — tinggal `npm publish` |
-| Cloud API | ✅ layak MVP | Rate limit in-memory & satu API key perlu upgrade sebelum scale |
+| Web SDK (npm) | ✅ **Siap rilis** | Scoped package, MIT, CI unit test bridge, changesets — tinggal `npm publish` |
+| Cloud API | ✅ layak MVP+ | Multi-key + rotasi, rate-limit tanpa leak memory, logging per-request; limiter masih in-memory (belum Redis) |
 | Keamanan | ✅ solid untuk produksi | postMessage tervalidasi origin, pola proxy auth benar |
-| Dokumentasi | ⚠️ README akar basi | Klaim lama sudah tidak akurat — telah ditulis ulang |
+| Dokumentasi | ✅ Diperbarui | README akar & AUDIT disegarkan; PROGRESS mencatat per fase |
 
 **Kesimpulan:** fondasi produksi yang layak. Jalur web adalah yang paling matang;
 jalur mobile adalah utang verifikasi terbesar (bukan utang desain — arsitekturnya sudah benar).
@@ -86,10 +99,17 @@ sudah memperbaiki dokumen padat, tapi rotasi besar tetap celah akurasi. **Aksi:*
 jika kasus nyata banyak dokumen miring, implementasikan unclip (pyclipper) +
 estimasi sudut.
 
-### P4 — Cloud API masih MVP
-Rate limit in-memory (hilang saat restart, per-instance), satu API key statis
-(tidak ada rotasi / multi-tenant), belum ada test sama sekali. **Aksi sebelum
-skala:** Redis-based limiter, key per-klien + rotasi, minimal smoke test endpoint.
+### P4 — Cloud API masih MVP+ (sebagian selesai 23 Nov 2026)
+✅ Multi-key (`OCR_API_KEYS`, comma-separated) dengan perbandingan
+`timingSafeEqual`, jadi rotasi key bisa tanpa downtime. ✅ Rate-limit Map
+sekarang dibersihkan saat melewati ambang (tidak lagi bocor memory per IP),
+plus `Retry-After` pada 429. ✅ Logging per-request (request id, status,
+durasi, IP, id key ter-hash — key asli tidak pernah ditulis). ✅ Unit test
+`unified-response` + auth.
+
+Sisa: limiter masih **in-memory** (hilang saat restart / per-instance) dan
+belum ada key per-klien dengan kuota. **Aksi sebelum skala:** limiter
+Redis-based, key per-klien, test endpoint end-to-end di CI.
 
 ### P5 — URL dev menempel di konfigurasi host — ✅ **Selesai (18 Nov 2026)**
 `apps/web_host/web/index.html` kini memuat ort dari path **relatif** `ort/`
@@ -98,9 +118,12 @@ diisi sekali lewat `node apps/web_host/tool/fetch_ort.mjs` (gitignored) dan
 ikut ter-bundle oleh `flutter build web`, sehingga sub-path/HTTPS-safe tanpa
 URL dev hardcoded.
 
-### P6 — CI belum mencakup Flutter
-`.github/workflows/ci.yml` hanya typecheck + pack `web-sdk-bridge`. **Aksi:**
-tambahkan job `flutter analyze` + `flutter test` untuk `packages/ocr_core`.
+### P6 — CI belum mencakup Flutter — ✅ **Selesai (23 Nov 2026)**
+`.github/workflows/ci.yml` kini punya job `flutter` (`flutter analyze` untuk
+`ocr_core`, `ocr_ui`, `web_host` + `flutter test` untuk `ocr_core`), job
+`cloud-api` (`node --test`), dan job web SDK menjalankan unit test bridge
+selain typecheck + pack smoke. Path filter mencakup `packages/**` dan
+`apps/**`.
 
 ### P7 — Hal kecil yang rapi — ✅ **Sebagian selesai (18 Nov 2026)**
 - ~~`ocr_core`: 5 analyzer warning lama~~ — selesai, `flutter analyze` bersih.
@@ -114,6 +137,12 @@ tambahkan job `flutter analyze` + `flutter test` untuk `packages/ocr_core`.
 ---
 
 ## 4. Verifikasi yang dijalankan saat audit
+
+> **Verifikasi 23 November 2026 (Fase 2–4):** `flutter analyze` bersih dan
+> `flutter test` **49/49 lolos** di `ocr_core`; `npm test` bridge **7/7**
+> (origin palsu diabaikan, timeout, close, double-open); `npm test` cloud API
+> **7/7** (kontrak unified, multi-key, fail-closed). Verifikasi manual browser
+> untuk scan normal + handshake origin dicatat di `docs/PROGRESS.md`.
 
 - `flutter analyze` + `flutter test` — `ocr_core`: **31/31 lolos**, 5 warning lama.
 - `flutter analyze` — `ocr_ui`: 2 warning (kosmetik, daftar di atas).

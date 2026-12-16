@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', 'apps', 'web_host', 'build', 'web');
-const PORT = 8080;
+const PORT = Number(process.env.PORT ?? 8080);
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
@@ -42,7 +42,12 @@ http.createServer((req, res) => {
         return;
       }
       const ext = path.extname(file).toLowerCase();
-      res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+      // no-store: build release sering di-rebuild di thread dev; tanpa ini
+      // browser menyajikan main.dart.js lama dan perubahan tidak terlihat.
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+      });
       res.end(data);
     });
   });

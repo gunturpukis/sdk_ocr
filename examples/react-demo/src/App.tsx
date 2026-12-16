@@ -70,7 +70,21 @@ export default function App() {
               {result.meta.processingTimeMs != null && <span>{result.meta.processingTimeMs} ms</span>}
               <span>{result.data.documentType}</span>
             </div>
+
+            <h3>Parsed KTP (JSON)</h3>
+            <pre>
+              {JSON.stringify(
+                result.data.fields ?? { info: 'Tidak ada field KTP terdeteksi' },
+                null,
+                2,
+              )}
+            </pre>
+
+            <h3>Raw Text</h3>
             <pre>{result.data.rawText || '(teks kosong)'}</pre>
+
+            <h3>Response JSON Lengkap</h3>
+            <pre>{JSON.stringify(result, null, 2)}</pre>
           </>
         )}
       </section>
