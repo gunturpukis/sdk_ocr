@@ -135,6 +135,38 @@ KEWARGANEGARAAN WNI''';
 
       expect(result.fields!['nik']!.value, 'SERVER-VALUE');
     });
+
+    test('NPWP terdeteksi dan diparse (flat fields)', () async {
+      const npwpText = '''KEMENTERIAN KEUANGAN REPUBLIK INDONESIA
+DIREKTORAT JENDERAL PAJAK
+NPWP : 12.345.678.9-012.345
+NAMA : BUDI SANTOSO
+ALAMAT : JL. SUDIRMAN NO 1 JAKARTA
+KPP PRATAMA JAKARTA SUDIRMAN''';
+      final engine = _FakeEngine(result: onDevice());
+      final cloudSource = _FakeCloud(cloud(text: npwpText));
+      final repo = OcrRepository(engine, cloudSource);
+
+      final result = await repo.recognize(image, forceCloudOnly: true);
+
+      expect(result.documentType, OcrDocumentType.npwp);
+      expect(result.fields!['npwp']!.value, '12.345.678.9-012.345');
+      expect(result.fields!['name']!.value, 'BUDI SANTOSO');
+      expect(result.toJson()['data']['fields']['npwp'], '12.345.678.9-012.345');
+    });
+
+    test('documentType hint memaksa parser NPWP', () async {
+      // Teks ambigu/minim, tapi hint memaksa NPWP.
+      const raw = 'NPWP 12.345.678.9-012.345\nNAMA BUDI SANTOSO';
+      final engine = _FakeEngine(result: onDevice());
+      final cloudSource = _FakeCloud(cloud(text: raw));
+      final repo = OcrRepository(engine, cloudSource);
+
+      final result = await repo.recognize(image, forceCloudOnly: true, documentType: OcrDocumentType.npwp);
+
+      expect(result.documentType, OcrDocumentType.npwp);
+      expect(result.fields!['npwp']!.value, '12.345.678.9-012.345');
+    });
   });
 
   group('OcrRepository fallback resilience', () {

@@ -27,6 +27,14 @@ export interface OcrField {
   line?: number;
 }
 
+/**
+ * Flag parser/deteksi dokumen yang dikirim lewat `OCR_INIT`.
+ * - `null` / `AUTO`: auto-detect dari teks OCR (default).
+ * - `KTP` / `ID_CARD`: paksa parser KTP.
+ * - `NPWP`: paksa parser NPWP.
+ */
+export type OcrDocumentTypeHint = "AUTO" | "KTP" | "ID_CARD" | "NPWP";
+
 /** Kotak teks pada gambar sumber (`x`/`y` = sudut kiri-atas, px). */
 export interface OcrBoundingBox {
   /** Nama field yang dipetakan ke box ini, mis. `nik`. */
@@ -40,10 +48,15 @@ export interface OcrBoundingBox {
 export interface OcrResultPayload {
   success: boolean;
   data: {
+    /** Confidence global hasil OCR (0-100). */
     confidence: number;
     rawText: string;
     documentType: string;
-    fields?: Record<string, OcrField>;
+    /**
+     * Field hasil parser dalam format flat: { nik: "317...", name: "..." }.
+     * Confidence per-field tidak dikirim; gunakan `data.confidence`.
+     */
+    fields?: Record<string, string>;
     boundingBoxes?: OcrBoundingBox[];
   };
   meta: {
@@ -75,6 +88,11 @@ export interface OcrScannerConfig {
    * tapi tiap scan butuh network + API key valid).
    */
   forceCloud?: boolean;
+  /**
+   * Flag pembeda parser: KTP / NPWP / AUTO (default AUTO = deteksi otomatis
+   * dari teks OCR). Diteruskan ke web host lewat OCR_INIT.
+   */
+  documentType?: OcrDocumentTypeHint;
   /**
    * Batas waktu menunggu hasil sejak open() dipanggil (ms). Melindungi
    * caller dari menggantung selamanya kalau URL iframe salah / iframe
@@ -189,6 +207,8 @@ export class OcrScannerBridge {
                 apiKey: this.config.apiKey ?? "",
                 // Default hybrid: on-device dulu, fallback cloud.
                 forceCloud: this.config.forceCloud ?? false,
+                // Flag parser: 'KTP' | 'NPWP' | 'AUTO' (default AUTO).
+                documentType: this.config.documentType ?? "AUTO",
               }),
               this.allowedOrigin, // bukan '*' — jangan bocorkan config ke domain lain
             );

@@ -1,6 +1,7 @@
 enum OcrSource { onDevice, cloud }
 
-enum OcrDocumentType { generic, idCard, passport, driverLicense }
+/// Tipe dokumen. Dipakai sebagai hasil deteksi dan juga sebagai hint parser.
+enum OcrDocumentType { generic, idCard, passport, driverLicense, npwp }
 
 class OcrField {
   final String value;
@@ -121,14 +122,15 @@ class OcrResult {
 
   factory OcrResult.fromJson(Map<String, dynamic> json) {
     final data = json['data'] as Map<String, dynamic>?;
+    final topConfidence = (data?['confidence'] as num?)?.toDouble() ?? 0;
     return OcrResult(
       success: json['success'] as bool,
       source: _sourceFromString(json['meta']?['source'] as String?),
-      confidence: (data?['confidence'] as num?)?.toDouble() ?? 0,
+      confidence: topConfidence,
       rawText: data?['rawText'] as String? ?? '',
       documentType: _documentTypeFromString(data?['documentType'] as String?),
       fields: (data?['fields'] as Map<String, dynamic>?)?.map(
-        (k, v) => MapEntry(k, OcrField.fromJson(v as Map<String, dynamic>)),
+        (k, v) => MapEntry(k, _fieldFromJson(v, topConfidence)),
       ),
       boundingBoxes: (data?['boundingBoxes'] as List?)
           ?.map((e) => OcrBoundingBox.fromJson(e as Map<String, dynamic>))
@@ -140,6 +142,14 @@ class OcrResult {
     );
   }
 
+  static OcrField _fieldFromJson(dynamic v, double fallbackConfidence) {
+    if (v is Map) {
+      return OcrField.fromJson(Map<String, dynamic>.from(v));
+    }
+    // Format flat: "nik": "317..." (confidence pakai top-level).
+    return OcrField(value: v?.toString() ?? '', confidence: fallbackConfidence);
+  }
+
   Map<String, dynamic> toJson() => {
         'success': success,
         'data': {
@@ -147,7 +157,9 @@ class OcrResult {
           'rawText': rawText,
           'documentType': _documentTypeToString(documentType),
           if (fields != null && fields!.isNotEmpty)
-            'fields': fields!.map((k, v) => MapEntry(k, v.toJson())),
+            // Format flat: { "nik": "317...", "name": "..." }.
+            // Confidence pakai top-level `data.confidence` (bukan per-field).
+            'fields': fields!.map((k, v) => MapEntry(k, v.value)),
           if (boundingBoxes != null && boundingBoxes!.isNotEmpty)
             'boundingBoxes': [for (final box in boundingBoxes!) box.toJson()],
         },
@@ -188,6 +200,8 @@ class OcrResult {
     switch (type) {
       case OcrDocumentType.idCard:
         return 'ID_CARD';
+      case OcrDocumentType.npwp:
+        return 'NPWP';
       case OcrDocumentType.passport:
         return 'PASSPORT';
       case OcrDocumentType.driverLicense:
@@ -204,6 +218,8 @@ class OcrResult {
     switch (value) {
       case 'ID_CARD':
         return OcrDocumentType.idCard;
+      case 'NPWP':
+        return OcrDocumentType.npwp;
       case 'PASSPORT':
         return OcrDocumentType.passport;
       case 'DRIVER_LICENSE':

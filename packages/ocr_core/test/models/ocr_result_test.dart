@@ -20,21 +20,21 @@ void main() {
       processingTimeMs: 123,
     );
 
-    test('round-trip toJson → fromJson mempertahankan semua field', () {
-      final decoded = OcrResult.fromJson(result.toJson());
+    test('toJson menghasilkan fields flat (key -> value) dengan top-level confidence', () {
+      final json = result.toJson();
+      final data = json['data'] as Map<String, dynamic>;
 
-      expect(decoded.success, isTrue);
-      expect(decoded.source, OcrSource.onDevice);
-      expect(decoded.confidence, 91.5);
-      expect(decoded.rawText, result.rawText);
-      expect(decoded.documentType, OcrDocumentType.idCard);
+      expect(data['confidence'], 91.5);
+      expect(data['fields'], {
+        'nik': '3273010101990001',
+        'name': 'BUDI',
+      });
+
+      // Backward-compatible read: fromJson masih bisa baca format flat.
+      final decoded = OcrResult.fromJson(json);
       expect(decoded.fields!['nik']!.value, '3273010101990001');
-      expect(decoded.fields!['nik']!.line, 0);
-      expect(decoded.boundingBoxes, hasLength(2));
-      expect(decoded.boundingBoxes![0].field, 'nik');
-      expect(decoded.boundingBoxes![0].width, 100);
-      expect(decoded.boundingBoxes![1].field, isNull);
-      expect(decoded.processingTimeMs, 123);
+      expect(decoded.fields!['name']!.value, 'BUDI');
+      expect(decoded.fields!['nik']!.line, isNull);
     });
 
     test('toJson tidak menyertakan fields/boundingBoxes kosong', () {

@@ -37,6 +37,10 @@ Pilih platform Anda:
 | Next.js (App Router) | [`docs/guides/NEXTJS.md`](docs/guides/NEXTJS.md) |
 | Vue 3 / Nuxt 3 | [`docs/guides/VUE.md`](docs/guides/VUE.md) |
 
+**Consume SDK (step-by-step, Web + Mobile/App):** [`docs/CONSUME_GUIDE.md`](docs/CONSUME_GUIDE.md)
+
+**Production / build lengkap (semua platform):** [`docs/PRODUCTION_GUIDE.md`](docs/PRODUCTION_GUIDE.md)
+
 ### Contoh 30 detik (React)
 
 ```tsx

@@ -67,13 +67,22 @@ class OcrClient {
     return _readiness;
   }
 
-  Future<OcrResult> scan(Uint8List imageBytes, {bool forceCloud = false}) {
+  /// [documentType] = flag parser/deteksi.
+  /// - `null` (default): auto-detect dari teks OCR.
+  /// - `OcrDocumentType.idCard`: paksa parser KTP.
+  /// - `OcrDocumentType.npwp`: paksa parser NPWP.
+  Future<OcrResult> scan(
+    Uint8List imageBytes, {
+    bool forceCloud = false,
+    OcrDocumentType? documentType,
+  }) {
     if (_disposed) {
       throw StateError('OcrClient sudah di-dispose(). Buat instance baru untuk scan lagi.');
     }
     return _repository.recognize(
       imageBytes,
       forceCloudOnly: forceCloud || _readiness == OcrReadiness.cloudOnlyFallback,
+      documentType: documentType,
     );
   }
 

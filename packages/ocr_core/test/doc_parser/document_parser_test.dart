@@ -44,16 +44,14 @@ BERLAKU HINGGA SEUMUR HIDUP''';
       expect(fields.bloodType, 'O');
     });
 
-    test('toJson() menghasilkan key-value JSON dengan info baris asal', () {
+    test('parseToJson() menghasilkan JSON flat (key -> value)', () {
       final json = KtpParser.parseToJson(sampleRawText);
 
-      expect(json['nik']['value'], '3273010101990001');
-      expect(json['nik']['confidence'], 95);
-      expect(
-          json['nik']['line'], 2); // baris index 2 (0-based) di sampleRawText
-
-      expect(json['name']['value'], 'BUDI SETIAWAN');
-      expect(json['address']['value'], 'JL. MERDEKA NO. 10');
+      expect(json['nik'], '3273010101990001');
+      expect(json['name'], 'BUDI SETIAWAN');
+      expect(json['address'], 'JL. MERDEKA NO. 10');
+      expect(json['gender'], 'LAKI-LAKI');
+      expect(json['bloodType'], 'O');
     });
 
     test('alamat multi-baris tergabung sampai sebelum label RT/RW', () {

@@ -19,6 +19,7 @@ class DocumentAnalysis {
 
   bool get isGeneric => type == OcrDocumentType.generic;
   bool get isIdCard => type == OcrDocumentType.idCard;
+  bool get isNpwp => type == OcrDocumentType.npwp;
 
   @override
   String toString() =>
@@ -67,6 +68,15 @@ class DocumentAnalyzer {
     "DRIVER'S LICENSE",
   ];
 
+  static const _npwpKeywords = [
+    'NPWP',
+    'NOMOR POKOK WAJIB PAJAK',
+    'NAMA WAJIB PAJAK',
+    'ALAMAT WAJIB PAJAK',
+    'KPP',
+    'KANTOR PELAYANAN PAJAK PRATAMA',
+  ];
+
   static const _minKeywordMatches = 2;
 
   static DocumentAnalysis analyze(String rawText) {
@@ -84,6 +94,9 @@ class DocumentAnalyzer {
         .replaceAll('TEMPAT / TGL LAHIR', 'TEMPAT/TGL LAHIR');
 
     final candidates = <(OcrDocumentType, List<String>)>[
+      // NPWP lebih spesifik dari KTP: NPWP baru memakai NIK 16 digit dan
+      // mengandung label 'NIK', jadi didahulukan agar tidak kalah votes.
+      (OcrDocumentType.npwp, _npwpKeywords),
       (OcrDocumentType.idCard, _idCardKeywords),
       (OcrDocumentType.passport, _passportKeywords),
       (OcrDocumentType.driverLicense, _driverLicenseKeywords),
@@ -96,16 +109,26 @@ class DocumentAnalyzer {
         for (final keyword in keywords)
           if (normalized.contains(keyword)) keyword,
       ];
-      if (matches.length > bestMatches.length) {
+      // Kata 'NPWP' adalah sinyal kuat & spesifik. Kalau ada, langsung
+      // menang agar kartu NPWP (yang juga memuat NIK) tidak terkalahkan
+      // oleh jumlah keyword KTP.
+      final isStrongNpwp =
+          type == OcrDocumentType.npwp && normalized.contains('NPWP');
+      if (isStrongNpwp || matches.length > bestMatches.length) {
         bestType = type;
         bestMatches = matches;
       }
     }
 
+    final hasStrongNpwpSignal = bestType == OcrDocumentType.npwp &&
+        (normalized.contains('NPWP') ||
+            RegExp(r'\b\d{2}[.\s-]?\d{3}[.\s-]?\d{3}[.\s-]?\d[.\s-]?\d{3}[.\s-]?\d{3}\b')
+                .hasMatch(normalized));
+
     if (bestType == OcrDocumentType.generic ||
-        bestMatches.length < _minKeywordMatches) {
+        (bestMatches.length < _minKeywordMatches && !hasStrongNpwpSignal)) {
       return DocumentAnalysis(
-        type: OcrDocumentType.generic,
+        type: hasStrongNpwpSignal ? OcrDocumentType.npwp : OcrDocumentType.generic,
         confidence: bestMatches.length / _minKeywordMatches * 0.3,
         matchedKeywords: bestMatches,
       );

@@ -85,6 +85,8 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
   // mengirim `forceCloud` di OCR_INIT; nilai di bawah hanya fallback
   // kalau field tidak ada di message.
   bool _forceCloud = false;
+  /// Flag parser/deteksi: null=auto, 'KTP'/'ID_CARD', 'NPWP'.
+  OcrDocumentType? _documentTypeHint;
   OcrClient? _client;
   bool _initInProgress = false;
   String? _initError;
@@ -263,7 +265,11 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
         'type': 'OCR_LOG',
         'message': 'scan mulai: ${bytes.length} bytes, forceCloud=$_forceCloud',
       });
-      final result = await client.scan(bytes, forceCloud: _forceCloud);
+      final result = await client.scan(
+        bytes,
+        forceCloud: _forceCloud,
+        documentType: _documentTypeHint,
+      );
       _postToHost({'type': 'OCR_RESULT', 'payload': result.toJson()});
     } catch (e) {
       _postToHost({'type': 'OCR_ERROR', 'message': 'OCR_SCAN gagal: $e'});
@@ -322,7 +328,11 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
           final sw = Stopwatch()..start();
           OcrResult result;
           try {
-            result = await client.scan(caseEntry.$2, forceCloud: _forceCloud);
+            result = await client.scan(
+              caseEntry.$2,
+              forceCloud: _forceCloud,
+              documentType: _documentTypeHint,
+            );
           } catch (e) {
             result = OcrResult(
               success: false,
@@ -444,12 +454,14 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
       final modelManifestUrl = data['modelManifestUrl'] as String?;
       final confidenceThreshold = (data['confidenceThreshold'] as num?)?.toDouble() ?? 85.0;
       final forceCloud = data['forceCloud'] as bool? ?? true;
+      final documentTypeHint = _parseDocumentTypeHint(data['documentType']);
 
       // JANGAN log isi/panjang apiKey ke console — log ini terlihat di
       // DevTools browser user. Cukup indikator ada/tidaknya.
       print('BASE URL: $baseUrl');
       print('MODEL MANIFEST: $modelManifestUrl');
       print('FORCE CLOUD: $forceCloud (apiKey ${apiKey.isEmpty ? "❌ KOSONG — scan cloud akan 401" : "✅ diset"})');
+      print('DOCUMENT TYPE HINT: ${documentTypeHint?.name ?? "auto"}');
  
       if (baseUrl == null || baseUrl.isEmpty) {
         throw Exception('baseUrl wajib diisi');
@@ -479,6 +491,7 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
       setState(() {
         _client = client;
         _forceCloud = forceCloud;
+        _documentTypeHint = documentTypeHint;
         _initError = null;
       });
  
@@ -507,6 +520,24 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
     final targetOrigin = _hostOrigin ?? '*';
     web.window.parent?.postMessage(jsonEncode(message).toJS, targetOrigin.toJS);
   }
+
+  static OcrDocumentType? _parseDocumentTypeHint(dynamic raw) {
+    if (raw is! String) return null;
+    switch (raw.trim().toUpperCase()) {
+      case 'KTP':
+      case 'ID_CARD':
+      case 'IDCARD':
+        return OcrDocumentType.idCard;
+      case 'NPWP':
+        return OcrDocumentType.npwp;
+      case 'AUTO':
+      case '':
+      case 'GENERIC':
+        return null;
+      default:
+        return null;
+    }
+  }
  
   @override
   Widget build(BuildContext context) {
@@ -530,6 +561,7 @@ class _OcrWebHostAppState extends State<OcrWebHostApp> {
               : _ScanHomeScreen(
                   client: client,
                   forceCloud: _forceCloud,
+                  documentType: _documentTypeHint,
                   onResult: (result) => _postToHost({'type': 'OCR_RESULT', 'payload': result.toJson()}),
                 ),
     );
@@ -548,6 +580,7 @@ class _ScanHomeScreen extends StatefulWidget {
     required this.client,
     required this.forceCloud,
     required this.onResult,
+    this.documentType,
   });
 
   final OcrClient client;
@@ -555,6 +588,9 @@ class _ScanHomeScreen extends StatefulWidget {
   /// true = selalu scan via cloud API; false = hybrid on-device dulu
   /// (lihat catatan di _OcrWebHostAppState).
   final bool forceCloud;
+
+  /// Flag parser: null=auto, idCard=KTP, npwp=NPWP.
+  final OcrDocumentType? documentType;
 
   final void Function(OcrResult result) onResult;
 
@@ -593,8 +629,11 @@ class _ScanHomeScreenState extends State<_ScanHomeScreen> {
     });
 
     try {
-      final result =
-          await widget.client.scan(bytes, forceCloud: widget.forceCloud);
+      final result = await widget.client.scan(
+        bytes,
+        forceCloud: widget.forceCloud,
+        documentType: widget.documentType,
+      );
       widget.onResult(result);
       setState(() {
         _lastScanSuccess = result.success;

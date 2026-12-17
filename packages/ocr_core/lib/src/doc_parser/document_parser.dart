@@ -72,8 +72,10 @@ class KtpFields {
     return result;
   }
 
-  /// Shortcut langsung ke JSON key-value (`{fieldKey: {value, confidence, line}}`).
-  Map<String, dynamic> toJson() => toOcrFields().map((k, v) => MapEntry(k, v.toJson()));
+  /// Shortcut langsung ke JSON key-value flat (`{fieldKey: "value"}`).
+  /// Confidence global ada di `OcrResult.data.confidence`.
+  Map<String, dynamic> toJson() =>
+      toOcrFields().map((k, v) => MapEntry(k, v.value));
 }
 
 class KtpParser {

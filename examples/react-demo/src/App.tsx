@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useOcrScanner } from '@gunturpukis/ocr-scanner-react';
+import type { OcrDocumentTypeHint } from '@gunturpukis/ocr-scanner-react';
 
 /**
  * Konfigurasi scanner untuk demo lokal:
@@ -12,8 +13,9 @@ import { useOcrScanner } from '@gunturpukis/ocr-scanner-react';
  *   same-origin proxy yang menyuntikkan Authorization di server.
  * - forceCloud: true = SEMUA scan lewat cloud (butuh API key valid).
  *   Set false untuk hybrid on-device dulu, fallback cloud bila perlu.
+ * - documentType: flag parser ('AUTO' | 'KTP' | 'NPWP').
  */
-const SCANNER_CONFIG = {
+const BASE_SCANNER_CONFIG = {
   iframeUrl: 'http://localhost:8080',
   proxyBaseUrl: 'http://localhost:3000',
   modelManifestUrl: 'http://localhost:9090/models.json',
@@ -22,11 +24,12 @@ const SCANNER_CONFIG = {
   apiKey: import.meta.env.VITE_OCR_API_KEY,
 };
 
-export default function App() {
+function ScannerPanel({ documentType }: { documentType: OcrDocumentTypeHint }) {
   const [logs, setLogs] = useState<string[]>([]);
 
   const { status, progress, result, error, readiness, open, close } = useOcrScanner({
-    ...SCANNER_CONFIG,
+    ...BASE_SCANNER_CONFIG,
+    documentType,
     onLog: (msg: string) => setLogs((prev) => [...prev.slice(-30), msg]),
   });
 
@@ -39,11 +42,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
-      <header>
-        <h1>OCR SDK Demo — React</h1>
-      </header>
-
+    <>
       <section className="status-row">
         <span className={`pill pill-${status}`}>status: {status}</span>
         {readiness && <span className="pill">readiness: {readiness}</span>}
@@ -71,10 +70,10 @@ export default function App() {
               <span>{result.data.documentType}</span>
             </div>
 
-            <h3>Parsed KTP (JSON)</h3>
+            <h3>Parsed Fields (JSON)</h3>
             <pre>
               {JSON.stringify(
-                result.data.fields ?? { info: 'Tidak ada field KTP terdeteksi' },
+                result.data.fields ?? { info: 'Tidak ada field yang terdeteksi' },
                 null,
                 2,
               )}
@@ -95,6 +94,36 @@ export default function App() {
           <pre>{logs.join('\n')}</pre>
         </section>
       )}
+    </>
+  );
+}
+
+export default function App() {
+  const [documentType, setDocumentType] = useState<OcrDocumentTypeHint>('AUTO');
+
+  return (
+    <div className="app">
+      <header>
+        <h1>OCR SDK Demo — React</h1>
+      </header>
+
+      <section className="controls">
+        <label>
+          Parser:{' '}
+          <select
+            value={documentType}
+            onChange={(e) => setDocumentType(e.target.value as OcrDocumentTypeHint)}
+          >
+            <option value="AUTO">AUTO (deteksi)</option>
+            <option value="KTP">KTP</option>
+            <option value="NPWP">NPWP</option>
+          </select>
+        </label>
+      </section>
+
+      {/* key=documentType agar bridge di-remount saat flag parser berubah
+          (useOcrScanner menangkap config sekali per-mount). */}
+      <ScannerPanel key={documentType} documentType={documentType} />
     </div>
   );
 }

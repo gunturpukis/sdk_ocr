@@ -86,6 +86,7 @@ function ScanPage() {
     iframeUrl: import.meta.env.VITE_OCR_IFRAME_URL,        // http://localhost:8080 (dev)
     proxyBaseUrl: import.meta.env.VITE_OCR_PROXY_URL,      // http://localhost:3000 (dev)
     modelManifestUrl: import.meta.env.VITE_OCR_MANIFEST_URL,
+    documentType: 'AUTO', // flag parser: 'AUTO' | 'KTP' | 'NPWP'
   });
 
   return (
@@ -98,7 +99,9 @@ function ScanPage() {
       </button>
       {status === "error" && <p style={{ color: "red" }}>{error}</p>}
       {status === "done" && result?.success && (
-        <pre>{JSON.stringify(result.data.fields ?? result.data.rawText, null, 2)}</pre>
+        <>
+          <pre>{JSON.stringify({ confidence: result.data.confidence, fields: result.data.fields ?? {} }, null, 2)}</pre>
+        </>
       )}
     </div>
   );
